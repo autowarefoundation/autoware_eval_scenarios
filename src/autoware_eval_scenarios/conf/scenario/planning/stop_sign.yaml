@@ -1,0 +1,26 @@
+# @package _global_
+# Stop at a stop line no traffic light governs, then go on (the framework's temporary_stop).
+#
+# From a standstill 15 m short of the stop line on lanelet 299, past it to lanelet 132.
+# Passes once the ego has stopped within s_margin of the line for stop_duration and then
+# reached restart_speed_kmh; fails on the timeout.
+#
+#   scenario scenario=planning/stop_sign map=eval_nishishinjuku +planning_test=default ...
+
+scenario:
+  name: temporary_stop
+  s_margin: 5.0
+  speed_threshold: 0.1
+  stop_duration: 0.3
+  restart_speed_kmh: 3.0
+  # Autoware pulls away gently (engage velocity, jerk-limited): ~10 s to the line, the
+  # stop line module's required stop, and the restart.
+  timeout_seconds: 20.0
+
+ego:
+  # A vehicle both CARLA and mini-carla have.
+  vehicle_type: vehicle.lincoln.mkz
+  initial_speed_kmh: 0.0
+  spawn_lanelet_id: 285
+  spawn_s: 38.07
+  goal_lanelet_id: 132

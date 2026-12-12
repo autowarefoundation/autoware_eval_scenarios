@@ -1,0 +1,29 @@
+[project]
+name = "autoware-eval-scenarios"
+version = "0.1.0"
+description = "Reusable evaluation scenarios for Autoware planners, run by autoware_carla_scenario"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.10,<3.15"
+dependencies = [
+    # The scenario framework: its runner, its scenario classes (temporary_stop, ...),
+    # mini-carla, the trajectory follower and the conditions. Nothing ROS.
+    "autoware-carla-scenario>=31.10,<32",
+]
+
+[dependency-groups]
+dev = ["pytest"]
+
+# How the framework finds this package: `scenario` calls register() at start-up.
+[project.entry-points."autoware_carla_scenario.scenarios"]
+autoware_eval_scenarios = "autoware_eval_scenarios:register"
+
+[build-system]
+requires = ["uv_build>=0.9.7,<0.10.0"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = ["autoware_eval_scenarios"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

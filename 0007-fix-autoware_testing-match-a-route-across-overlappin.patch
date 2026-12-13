@@ -1,0 +1,139 @@
+From f9a3c3db56602cb28f3c70b789ce7ccb9bc94dce Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 14:44:45 +0000
+Subject: [PATCH] fix(autoware_testing): match a route across overlapping
+ junction lanelets; run on Town10HD_Opt
+
+The planning scenario tests run on Town10HD_Opt now (MAP town10hd_opt: its
+Lanelet2 map from AutowareFoundation/carla-ue5-maps), so autoware-eval-scenarios
+ships no map.  Two fixes to matching the scenario's route onto the map came
+with it:
+
+- The lanelets of a junction start where its approach ends, and alike: the
+  first route point of the junction could match a sibling of the lanelet the
+  route takes (Town10's left turn 6251 for the straight 5164), and the route
+  went on with both ([3095, 6251, 5164]).  Once the route parts from it, the
+  lanelet it does follow replaces it.
+- A long window comes round a loop onto lanelets it has taken; a Lanelet2
+  route takes each lanelet once, so the route ends there.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_017krcQ7LNYaVwnJcGipwBhy
+Signed-off-by: Claude <noreply@anthropic.com>
+---
+ .../autoware_core_planning/CMakeLists.txt     |  4 +--
+ .../CMakeLists.txt                            |  2 +-
+ .../planning/carla_scenario.py                | 25 ++++++++++++++++---
+ .../cmake/add_planning_scenario_test.cmake    |  2 +-
+ .../planning_scenario_testing-design.md       |  2 +-
+ 5 files changed, 27 insertions(+), 8 deletions(-)
+
+diff --git a/planning/autoware_core_planning/CMakeLists.txt b/planning/autoware_core_planning/CMakeLists.txt
+index c8ae1df..6277083 100644
+--- a/planning/autoware_core_planning/CMakeLists.txt
++++ b/planning/autoware_core_planning/CMakeLists.txt
+@@ -11,13 +11,13 @@ if(BUILD_TESTING)
+   add_planning_scenario_test(planning_scenario_lane_driving_stop_sign
+     POLICY core_planning_slices:lane_driving
+     SCENARIO planning/stop_sign
+-    MAP eval_nishishinjuku
++    MAP town10hd_opt
+     TIMEOUT 300
+   )
+   add_planning_scenario_test(planning_scenario_behavior_stop_sign
+     POLICY core_planning_slices:behavior
+     SCENARIO planning/stop_sign
+-    MAP eval_nishishinjuku
++    MAP town10hd_opt
+     TIMEOUT 300
+   )
+ endif()
+diff --git a/planning/behavior_velocity_planner/autoware_behavior_velocity_stop_line_module/CMakeLists.txt b/planning/behavior_velocity_planner/autoware_behavior_velocity_stop_line_module/CMakeLists.txt
+index 418a496..4a711d6 100644
+--- a/planning/behavior_velocity_planner/autoware_behavior_velocity_stop_line_module/CMakeLists.txt
++++ b/planning/behavior_velocity_planner/autoware_behavior_velocity_stop_line_module/CMakeLists.txt
+@@ -31,7 +31,7 @@ if(BUILD_TESTING)
+   add_planning_scenario_test(planning_scenario_stop_sign
+     POLICY stop_line_pipeline:driver
+     SCENARIO planning/stop_sign
+-    MAP eval_nishishinjuku
++    MAP town10hd_opt
+     TIMEOUT 300
+   )
+ endif()
+diff --git a/testing/autoware_testing/autoware_testing/planning/carla_scenario.py b/testing/autoware_testing/autoware_testing/planning/carla_scenario.py
+index b3e0546..0b146d5 100644
+--- a/testing/autoware_testing/autoware_testing/planning/carla_scenario.py
++++ b/testing/autoware_testing/autoware_testing/planning/carla_scenario.py
+@@ -367,6 +367,8 @@ class PlanningScenarioDriver(BaseDriver):
+         assert s is not None
+         llmap, graph = s.lanelet_map, s.routing_graph
+         sequence: list[int] = []
++        # The route point the goal sits on: the last one the matched lanelets hold.
++        end = len(route_map) - 1
+         for i in range(len(route_map)):
+             j = min(i + 1, len(route_map) - 1)
+             k = max(j - 1, 0)
+@@ -390,13 +392,30 @@ class PlanningScenarioDriver(BaseDriver):
+                 score = (not connects, dist, dyaw)
+                 if best is None or score < best[0]:
+                     best = (score, ll.id)
+-            if best is not None and (not sequence or sequence[-1] != best[1]):
++            if best is None or (sequence and sequence[-1] == best[1]):
++                continue
++            if best[1] in sequence[:-1]:
++                # A long window comes round a loop onto lanelets it has taken (a ring
++                # road): a Lanelet2 route takes each lanelet once, so it ends there.
++                end = max(i - 1, 1)
++                break
++            if (
++                len(sequence) >= 2
++                and best[0][0]
++                and any(n.id == best[1] for n in graph.following(llmap.laneletLayer[sequence[-2]]))
++            ):
++                # Lanelets of one junction start where its approach ends, and alike: the
++                # first point of a junction can match a sibling of the lanelet the route
++                # takes (a left turn for the straight ahead).  Once the route parts from
++                # it, take the lanelet it does follow in its place, rather than after it.
++                sequence[-1] = best[1]
++            else:
+                 sequence.append(best[1])
+         if not sequence:
+             _LOG.error("the route matched no lanelet of the map")
+             return None
+-        last = route_map[-1]
+-        prev = route_map[-2]
++        last = route_map[end]
++        prev = route_map[end - 1]
+         goal = gt.make_pose(
+             last[0], last[1], last[2], _quat(math.atan2(last[1] - prev[1], last[0] - prev[0]))
+         )
+diff --git a/testing/autoware_testing/cmake/add_planning_scenario_test.cmake b/testing/autoware_testing/cmake/add_planning_scenario_test.cmake
+index 65821fd..c49a117 100644
+--- a/testing/autoware_testing/cmake/add_planning_scenario_test.cmake
++++ b/testing/autoware_testing/cmake/add_planning_scenario_test.cmake
+@@ -24,7 +24,7 @@
+ # add_planning_scenario_test(<name>
+ #   POLICY <module:factory>
+ #   SCENARIO <scenario config, e.g. planning/stop_sign>
+-#   [MAP <map config, e.g. eval_nishishinjuku>]
++#   [MAP <map config, e.g. town10hd_opt>]
+ #   [PYTHONPATH <dir> ...]         where POLICY's module is (default: test/planning_scenario)
+ #   [ARGS <hydra override> ...]    further overrides
+ #   [ENV <KEY=VALUE> ...]          environment of the scenario run
+diff --git a/testing/autoware_testing/design/planning_scenario_testing-design.md b/testing/autoware_testing/design/planning_scenario_testing-design.md
+index ae412bb..c89ebe8 100644
+--- a/testing/autoware_testing/design/planning_scenario_testing-design.md
++++ b/testing/autoware_testing/design/planning_scenario_testing-design.md
+@@ -178,7 +178,7 @@ with PlannerAdapter(config) as planner:
+ add_planning_scenario_test(planning_scenario_stop_sign
+   POLICY stop_line_pipeline:driver      # test/planning_scenario/stop_line_pipeline.py
+   SCENARIO planning/stop_sign           # from autoware-eval-scenarios
+-  MAP eval_nishishinjuku
++  MAP town10hd_opt
+   TIMEOUT 300
+ )
+ ```
+-- 
+2.43.0
+

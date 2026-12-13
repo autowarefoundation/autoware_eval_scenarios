@@ -1,0 +1,3334 @@
+From 5e9d9caf171c4ca60bf5ee90b22bf667594832c1 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 12 Dec 2026 23:40:50 +0000
+Subject: [PATCH] feat(autoware_testing): planning scenario testing prototype
+
+Step stock Autoware planner components tick by tick from Python and drive
+a simulated ego with them in closed-loop scenario tests.
+
+- _planning_native (pybind11): the default rclcpp context, the stock
+  ComponentManager's factories (no services), SingleThreadedExecutor
+  spin_some/spin_all, and a generic I/O node (CDR bytes from rclpy).
+- autoware_testing.planning: PlanningInput/PlanningOutput, PlannerAdapter
+  (/clock, publish, wait for acks, spin in order, collect), ground truth
+  to Autoware messages, PlanningScenarioDriver for autoware_carla_scenario's
+  driver policy hook, the scenario runner and pytest fixtures.
+- add_planning_scenario_test(): runs a scenario in the pipx scenario
+  environment with a planner pipeline as the ego's driver, JUnit result.
+- stop_line module: closed-loop stop-sign scenario test through
+  path_generator, behavior_velocity_planner and velocity_smoother.
+- Tests for the binding's tick semantics and for the ground truth, and a
+  design document with the PoC findings, per-planner I/O and timing.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_017krcQ7LNYaVwnJcGipwBhy
+Signed-off-by: Claude <noreply@anthropic.com>
+---
+ .../CMakeLists.txt                            |   9 +
+ .../package.xml                               |   8 +
+ .../planning_scenario/stop_line_pipeline.py   | 263 ++++++++++
+ testing/autoware_testing/CMakeLists.txt       |  38 ++
+ .../autoware_testing-extras.cmake             |   2 +
+ .../autoware_testing/planning/__init__.py     |  40 ++
+ .../autoware_testing/planning/adapter.py      | 322 +++++++++++++
+ .../planning/carla_scenario.py                | 450 ++++++++++++++++++
+ .../autoware_testing/planning/fixtures.py     |  92 ++++
+ .../autoware_testing/planning/ground_truth.py | 340 +++++++++++++
+ .../autoware_testing/planning/interfaces.py   | 160 +++++++
+ .../planning/scenario_test.py                 | 311 ++++++++++++
+ .../cmake/add_planning_scenario_test.cmake    |  73 +++
+ .../design/autoware_testing-design.md         |   1 +
+ .../planning_scenario_testing-design.md       | 224 +++++++++
+ testing/autoware_testing/package.xml          |  21 +
+ .../autoware_testing/src/python_bindings.cpp  | 415 ++++++++++++++++
+ .../test/planning_io_test_component.cpp       |  73 +++
+ .../test/test_planning_ground_truth.py        | 126 +++++
+ .../test/test_planning_native.py              | 141 ++++++
+ 20 files changed, 3109 insertions(+)
+ create mode 100644 planning/behavior_velocity_planner/autoware_behavior_velocity_stop_line_module/test/planning_scenario/stop_line_pipeline.py
+ create mode 100644 testing/autoware_testing/autoware_testing/planning/__init__.py
+ create mode 100644 testing/autoware_testing/autoware_testing/planning/adapter.py
+ create mode 100644 testing/autoware_testing/autoware_testing/planning/carla_scenario.py
+ create mode 100644 testing/autoware_testing/autoware_testing/planning/fixtures.py
+ create mode 100644 testing/autoware_testing/autoware_testing/planning/ground_truth.py
+ create mode 100644 testing/autoware_testing/autoware_testing/planning/interfaces.py
+ create mode 100644 testing/autoware_testing/autoware_testing/planning/scenario_test.py
+ create mode 100644 testing/autoware_testing/cmake/add_planning_scenario_test.cmake
+ create mode 100644 testing/autoware_testing/design/planning_scenario_testing-design.md
+ create mode 100644 testing/autoware_testing/src/python_bindings.cpp
+ create mode 100644 testing/autoware_testing/test/planning_io_test_component.cpp
+ create mode 100644 testing/autoware_testing/test/test_planning_ground_truth.py
+ create mode 100644 testing/autoware_testing/test/test_planning_native.py
+
+diff --git a/planning/behavior_velocity_planner/autoware_behavior_velocity_stop_line_module/CMakeLists.txt b/planning/behavior_velocity_planner/autoware_behavior_velocity_stop_line_module/CMakeLists.txt
+index 663d650..418a496 100644
+--- a/planning/behavior_velocity_planner/autoware_behavior_velocity_stop_line_module/CMakeLists.txt
++++ b/planning/behavior_velocity_planner/autoware_behavior_velocity_stop_line_module/CMakeLists.txt
+@@ -25,6 +25,15 @@ if(BUILD_TESTING)
+     ${PROJECT_NAME}
+   )
+   target_include_directories(test_${PROJECT_NAME} PRIVATE src)
++
++  # Closed loop: path_generator -> behavior_velocity_planner (stop_line only) ->
++  # velocity_smoother drive the ego through a stop-sign scenario (autoware-eval-scenarios).
++  add_planning_scenario_test(planning_scenario_stop_sign
++    POLICY stop_line_pipeline:driver
++    SCENARIO planning/stop_sign
++    MAP eval_nishishinjuku
++    TIMEOUT 300
++  )
+ endif()
+ 
+ autoware_ament_auto_package(INSTALL_TO_SHARE config)
+diff --git a/planning/behavior_velocity_planner/autoware_behavior_velocity_stop_line_module/package.xml b/planning/behavior_velocity_planner/autoware_behavior_velocity_stop_line_module/package.xml
+index 099238b..c5ec8bd 100644
+--- a/planning/behavior_velocity_planner/autoware_behavior_velocity_stop_line_module/package.xml
++++ b/planning/behavior_velocity_planner/autoware_behavior_velocity_stop_line_module/package.xml
+@@ -39,6 +39,14 @@
+   <test_depend>ament_index_cpp</test_depend>
+   <test_depend>ament_lint_auto</test_depend>
+   <test_depend>autoware_lint_common</test_depend>
++  <test_depend>autoware_map_loader</test_depend>
++  <test_depend>autoware_path_generator</test_depend>
++  <test_depend>autoware_planning_topic_converter</test_depend>
++  <test_depend>autoware_test_utils</test_depend>
++  <test_depend>autoware_testing</test_depend>
++  <test_depend>autoware_velocity_smoother</test_depend>
++  <test_depend>pipx</test_depend>
++  <!-- the closed-loop planning scenario test (test/planning_scenario) -->
+ 
+   <export>
+     <build_type>ament_cmake</build_type>
+diff --git a/planning/behavior_velocity_planner/autoware_behavior_velocity_stop_line_module/test/planning_scenario/stop_line_pipeline.py b/planning/behavior_velocity_planner/autoware_behavior_velocity_stop_line_module/test/planning_scenario/stop_line_pipeline.py
+new file mode 100644
+index 0000000..77454ec
+--- /dev/null
++++ b/planning/behavior_velocity_planner/autoware_behavior_velocity_stop_line_module/test/planning_scenario/stop_line_pipeline.py
+@@ -0,0 +1,263 @@
++# Copyright 2026 The Autoware Foundation
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++"""The planners under test: Core's path -> behavior velocity (stop line) -> smoother chain.
++
++Only what is specific to these planners lives here: the components, their parameters and
++remappings, the executor order, and the inputs only they read. The scenario, the simulator, the
++trajectory follower and the pass/fail conditions come from the scenario package.
++
++    map_loader ─/map/vector_map─┬─> path_generator ─path_with_lane_id─> behavior_velocity_planner
++                                └──────────────────────────────────────────────┘   │ path
++                                                                           path_to_trajectory
++                                                                                   │ trajectory
++                                                                           velocity_smoother
++                                                                                   │ trajectory
++                                                                      (closed loop: the follower)
++"""
++
++from __future__ import annotations
++
++import os
++
++from ament_index_python.packages import get_package_share_directory
++from autoware_adapi_v1_msgs.msg import OperationModeState
++from autoware_map_msgs.msg import MapProjectorInfo
++from autoware_perception_msgs.msg import TrafficLightGroupArray
++from autoware_planning_msgs.msg import Trajectory
++from autoware_testing.planning import ComponentConfig
++from autoware_testing.planning import PlannerConfig
++from autoware_testing.planning import TopicSpec
++from autoware_testing.planning.carla_scenario import PlanningScenarioDriver
++from autoware_testing.planning.carla_scenario import ScenarioDriverConfig
++from builtin_interfaces.msg import Time
++from sensor_msgs.msg import PointCloud2
++from std_msgs.msg import Header
++
++
++def _share(package: str, *path: str) -> str:
++    return os.path.join(get_package_share_directory(package), *path)
++
++
++def _common_params() -> list[str]:
++    return [
++        _share("autoware_test_utils", "config", "test_common.param.yaml"),
++        _share("autoware_test_utils", "config", "test_nearest_search.param.yaml"),
++        _share("autoware_test_utils", "config", "test_vehicle_info.param.yaml"),
++    ]
++
++
++def planner_config(lanelet2_map_path: str) -> PlannerConfig:
++    odometry = "/localization/kinematic_state"
++    return PlannerConfig(
++        components=[
++            ComponentConfig(
++                package="autoware_map_loader",
++                plugin="autoware::map_loader::Lanelet2MapLoaderNode",
++                name="lanelet2_map_loader",
++                executor="map",
++                parameter_files=[
++                    _share("autoware_map_loader", "config", "lanelet2_map_loader.param.yaml")
++                ],
++                parameters={
++                    "lanelet2_map_path": lanelet2_map_path,
++                    "enable_selected_map_loading": False,
++                    "lanelet2_map_metadata_path": "",
++                },
++                use_intra_process_comms=False,
++            ),
++            ComponentConfig(
++                package="autoware_path_generator",
++                plugin="autoware::path_generator::PathGenerator",
++                name="path_generator",
++                executor="path_generator",
++                parameter_files=[
++                    *_common_params(),
++                    _share("autoware_path_generator", "config", "path_generator.param.yaml"),
++                ],
++                remappings={
++                    "~/input/route": "/planning/mission_planning/route",
++                    "~/input/vector_map": "/map/vector_map",
++                    "~/input/odometry": odometry,
++                    "~/output/path": "/planning/path_generator/path",
++                },
++                # Reads every input with InterProcessPollingSubscriber (take() from the RMW).
++                use_intra_process_comms=False,
++            ),
++            ComponentConfig(
++                package="autoware_behavior_velocity_planner",
++                plugin="autoware::behavior_velocity_planner::BehaviorVelocityPlannerNode",
++                name="behavior_velocity_planner",
++                executor="behavior_velocity_planner",
++                parameter_files=[
++                    *_common_params(),
++                    _share(
++                        "autoware_velocity_smoother",
++                        "config",
++                        "default_velocity_smoother.param.yaml",
++                    ),
++                    _share("autoware_velocity_smoother", "config", "Analytical.param.yaml"),
++                    _share(
++                        "autoware_behavior_velocity_planner_common",
++                        "config",
++                        "behavior_velocity_planner_common.param.yaml",
++                    ),
++                    _share(
++                        "autoware_behavior_velocity_planner",
++                        "config",
++                        "behavior_velocity_planner.param.yaml",
++                    ),
++                    _share(
++                        "autoware_behavior_velocity_stop_line_module",
++                        "config",
++                        "stop_line.param.yaml",
++                    ),
++                ],
++                parameters={
++                    "launch_modules": ["autoware::behavior_velocity_planner::StopLineModulePlugin"],
++                    "is_simulation": True,
++                },
++                remappings={
++                    "~/input/path_with_lane_id": "/planning/path_generator/path",
++                    "~/input/vector_map": "/map/vector_map",
++                    "~/input/vehicle_odometry": odometry,
++                    "~/input/accel": "/localization/acceleration",
++                    "~/input/dynamic_objects": "/perception/object_recognition/objects",
++                    "~/input/no_ground_pointcloud": "/perception/obstacle_segmentation/pointcloud",
++                    "~/input/traffic_signals": "/perception/traffic_light_recognition/signals",
++                    "~/output/path": "/planning/behavior_velocity_planner/path",
++                },
++                # Its trigger (the path) is a callback subscription, but the rest are polled.
++                use_intra_process_comms=False,
++            ),
++            ComponentConfig(
++                package="autoware_planning_topic_converter",
++                plugin="autoware::planning_topic_converter::PathToTrajectory",
++                name="path_to_trajectory",
++                executor="behavior_velocity_planner",
++                parameters={
++                    "input_topic": "/planning/behavior_velocity_planner/path",
++                    "output_topic": "/planning/scenario_planning/scenario_selector/trajectory",
++                },
++            ),
++            ComponentConfig(
++                package="autoware_velocity_smoother",
++                plugin="autoware::velocity_smoother::VelocitySmootherNode",
++                name="velocity_smoother",
++                executor="velocity_smoother",
++                parameter_files=[
++                    *_common_params(),
++                    _share("autoware_velocity_smoother", "config", "default_common.param.yaml"),
++                    _share(
++                        "autoware_velocity_smoother",
++                        "config",
++                        "default_velocity_smoother.param.yaml",
++                    ),
++                    _share("autoware_velocity_smoother", "config", "Analytical.param.yaml"),
++                ],
++                parameters={"algorithm_type": "Analytical", "publish_debug_trajs": False},
++                remappings={
++                    "~/input/trajectory": "/planning/scenario_planning/scenario_selector/trajectory",
++                    "~/input/acceleration": "/localization/acceleration",
++                    "~/input/operation_mode_state": "/system/operation_mode/state",
++                    "~/input/external_velocity_limit_mps": "/planning/scenario_planning/max_velocity",
++                    "~/output/trajectory": "/planning/trajectory",
++                },
++                use_intra_process_comms=False,
++            ),
++        ],
++        execution_order=["map", "path_generator", "behavior_velocity_planner", "velocity_smoother"],
++        inputs={
++            "odometry": odometry,
++            "acceleration": "/localization/acceleration",
++            "predicted_objects": "/perception/object_recognition/objects",
++            "route": "/planning/mission_planning/route",
++        },
++        outputs={
++            "path_with_lane_id": "/planning/path_generator/path",
++            "path": "/planning/behavior_velocity_planner/path",
++            "trajectory": "/planning/trajectory",
++        },
++        extra_outputs={
++            "behavior_trajectory": TopicSpec(
++                "/planning/scenario_planning/scenario_selector/trajectory", Trajectory
++            ),
++        },
++        extra_inputs={
++            "map_projector_info": TopicSpec(
++                "/map/map_projector_info", MapProjectorInfo, transient_local=True
++            ),
++            "no_ground_pointcloud": TopicSpec(
++                "/perception/obstacle_segmentation/pointcloud", PointCloud2, reliable=False
++            ),
++            "traffic_signals": TopicSpec(
++                "/perception/traffic_light_recognition/signals", TrafficLightGroupArray
++            ),
++            # The ego is under Autoware's control from the start (an operation mode input only
++            # the velocity smoother reads).
++            "operation_mode": TopicSpec(
++                "/system/operation_mode/state", OperationModeState, transient_local=True
++            ),
++        },
++        # The map loader publishes the map only once it has the projector info (first tick).
++        required_connections=[
++            "odometry",
++            "acceleration",
++            "predicted_objects",
++            "route",
++            "no_ground_pointcloud",
++            "operation_mode",
++            "path_with_lane_id",
++            "path",
++            "trajectory",
++            "behavior_trajectory",
++        ],
++    )
++
++
++def _extra_inputs(seconds: float, first: bool) -> dict:
++    sec = int(seconds)
++    stamp = Time(sec=sec, nanosec=int((seconds - sec) * 1e9))
++    return {
++        # No obstacle points in this scenario: an empty cloud, as the segmentation publishes.
++        "no_ground_pointcloud": PointCloud2(header=Header(stamp=stamp, frame_id="base_link")),
++        "traffic_signals": TrafficLightGroupArray(stamp=stamp),
++        **(
++            {
++                "operation_mode": OperationModeState(
++                    stamp=stamp,
++                    mode=OperationModeState.AUTONOMOUS,
++                    is_autoware_control_enabled=True,
++                    is_in_transition=False,
++                    is_stop_mode_available=True,
++                    is_autonomous_mode_available=True,
++                )
++            }
++            if first
++            else {}
++        ),
++    }
++
++
++def driver() -> PlanningScenarioDriver:
++    """Build the policy the scenario runs: ``driver.policy=stop_line_pipeline:driver``."""
++    return PlanningScenarioDriver(
++        ScenarioDriverConfig(
++            # Built per scenario from the map it loaded.
++            planner=planner_config,
++            closed_loop=os.environ.get("PLANNING_SCENARIO_OPEN_LOOP", "0") != "1",
++            map_projector_info=MapProjectorInfo(projector_type=MapProjectorInfo.LOCAL),
++            extra_inputs=_extra_inputs,
++        )
++    )
+diff --git a/testing/autoware_testing/CMakeLists.txt b/testing/autoware_testing/CMakeLists.txt
+index 707a659..17e13dc 100644
+--- a/testing/autoware_testing/CMakeLists.txt
++++ b/testing/autoware_testing/CMakeLists.txt
+@@ -4,10 +4,48 @@ project(autoware_testing)
+ find_package(autoware_cmake REQUIRED)
+ autoware_package()
+ 
++# Planning scenario tests: rclcpp executors and composable nodes driven from Python
++# (src/python_bindings.cpp, design/autoware_testing-design.md).
++find_package(ament_cmake_python REQUIRED)
++find_package(Python3 REQUIRED COMPONENTS Interpreter Development.Module)
++find_package(pybind11_vendor REQUIRED)
++find_package(pybind11 REQUIRED)
++find_package(rclcpp REQUIRED)
++find_package(rclcpp_components REQUIRED)
++
++ament_python_install_package(${PROJECT_NAME})
++
++pybind11_add_module(_planning_native src/python_bindings.cpp)
++target_link_libraries(_planning_native PRIVATE
++  rclcpp::rclcpp
++  rclcpp_components::component_manager
++)
++install(TARGETS _planning_native DESTINATION "${PYTHON_INSTALL_DIR}/${PROJECT_NAME}")
++
+ list(APPEND ${PROJECT_NAME}_CONFIG_EXTRAS
+   "autoware_testing-extras.cmake"
+ )
+ 
++if(BUILD_TESTING)
++  find_package(ament_cmake_pytest REQUIRED)
++  find_package(std_msgs REQUIRED)
++  # The bindings against a tiny in-tree component: no Autoware planner, no simulator.
++  add_library(planning_io_test_component SHARED test/planning_io_test_component.cpp)
++  target_link_libraries(planning_io_test_component
++    rclcpp::rclcpp rclcpp_components::component ${std_msgs_TARGETS})
++  rclcpp_components_register_nodes(planning_io_test_component
++    "autoware::testing::planning::test::Doubler")
++  install(TARGETS planning_io_test_component LIBRARY DESTINATION lib)
++  ament_add_pytest_test(test_planning_native test/test_planning_native.py
++    TIMEOUT 60
++    APPEND_ENV PYTHONPATH=${CMAKE_INSTALL_PREFIX}/${PYTHON_INSTALL_DIR}
++  )
++  ament_add_pytest_test(test_planning_ground_truth test/test_planning_ground_truth.py
++    TIMEOUT 60
++    APPEND_ENV PYTHONPATH=${CMAKE_INSTALL_PREFIX}/${PYTHON_INSTALL_DIR}
++  )
++endif()
++
+ autoware_ament_auto_package(
+   USE_SCOPED_HEADER_INSTALL_DIR
+   INSTALL_TO_SHARE cmake autoware_testing
+diff --git a/testing/autoware_testing/autoware_testing-extras.cmake b/testing/autoware_testing/autoware_testing-extras.cmake
+index 24588de..c17cd57 100644
+--- a/testing/autoware_testing/autoware_testing-extras.cmake
++++ b/testing/autoware_testing/autoware_testing-extras.cmake
+@@ -15,3 +15,5 @@
+ find_package(ros_testing REQUIRED)
+ 
+ include("${autoware_testing_DIR}/add_smoke_test.cmake")
++find_package(Python3 REQUIRED COMPONENTS Interpreter)
++include("${autoware_testing_DIR}/add_planning_scenario_test.cmake")
+diff --git a/testing/autoware_testing/autoware_testing/planning/__init__.py b/testing/autoware_testing/autoware_testing/planning/__init__.py
+new file mode 100644
+index 0000000..ccfd859
+--- /dev/null
++++ b/testing/autoware_testing/autoware_testing/planning/__init__.py
+@@ -0,0 +1,40 @@
++# Copyright 2026 The Autoware Foundation
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++"""Planning scenario tests: Autoware planners ticked in-process from a scenario test.
++
++The one operation is ``output = planner.tick(inputs)``; see design/autoware_testing-design.md.
++"""
++
++from .adapter import ComponentConfig
++from .adapter import PlannerAdapter
++from .adapter import PlannerConfig
++from .adapter import PlannerNotReadyError
++from .interfaces import INPUT_TYPES
++from .interfaces import OUTPUT_TYPES
++from .interfaces import PlanningInput
++from .interfaces import PlanningOutput
++from .interfaces import TopicSpec
++
++__all__ = [
++    "ComponentConfig",
++    "INPUT_TYPES",
++    "OUTPUT_TYPES",
++    "PlannerAdapter",
++    "PlannerConfig",
++    "PlannerNotReadyError",
++    "PlanningInput",
++    "PlanningOutput",
++    "TopicSpec",
++]
+diff --git a/testing/autoware_testing/autoware_testing/planning/adapter.py b/testing/autoware_testing/autoware_testing/planning/adapter.py
+new file mode 100644
+index 0000000..33671ed
+--- /dev/null
++++ b/testing/autoware_testing/autoware_testing/planning/adapter.py
+@@ -0,0 +1,322 @@
++# Copyright 2026 The Autoware Foundation
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++"""PlannerAdapter: load Autoware composable nodes into this process and tick them.
++
++The scenario test owns time. Each ``tick``:
++
++1. forgets which outputs were updated,
++2. publishes ``/clock`` at the input's stamp (every planner runs with ``use_sim_time``),
++3. publishes the inputs that are not ``None``,
++4. waits (wall-clock bounded) until every matched reliable reader has them,
++5. spins each SingleThreadedExecutor once with ``spin_all``, in ``execution_order``,
++6. spins the test's own I/O executor to receive the outputs,
++7. returns them as a PlanningOutput.
++
++Nothing spins between ticks. See design/autoware_testing-design.md for why each step is there.
++"""
++
++from __future__ import annotations
++
++from dataclasses import dataclass
++from dataclasses import field
++import logging
++import os
++import time
++from typing import Any
++from typing import Mapping
++from typing import Optional
++from typing import Sequence
++from typing import Union
++
++from rclpy.serialization import deserialize_message
++from rclpy.serialization import serialize_message
++from rosgraph_msgs.msg import Clock
++from rosidl_runtime_py.utilities import get_message
++import yaml
++
++from .interfaces import INPUT_TYPES
++from .interfaces import OUTPUT_TYPES
++from .interfaces import PlanningInput
++from .interfaces import PlanningOutput
++from .interfaces import TRANSIENT_LOCAL_INPUTS
++from .interfaces import TopicSpec
++from .interfaces import to_seconds
++from .interfaces import to_time
++
++_LOG = logging.getLogger(__name__)
++
++TopicRef = Union[str, TopicSpec]
++
++
++class PlannerNotReadyError(RuntimeError):
++    """The planners' topics did not connect to the test's before the setup timeout."""
++
++
++@dataclass
++class ComponentConfig:
++    """One composable node, as a launch file's ComposableNode describes it."""
++
++    package: str
++    plugin: str
++    name: str
++    #: The executor (a name of PlannerConfig.execution_order) that spins this node.
++    executor: str
++    namespace: str = ""
++    parameter_files: Sequence[str] = ()
++    parameters: Mapping[str, Any] = field(default_factory=dict)
++    remappings: Mapping[str, str] = field(default_factory=dict)
++    #: Autoware planners that read their inputs with InterProcessPollingSubscriber (take() from
++    #: the RMW) must not enable it: an intra-process subscription ignores local publications.
++    use_intra_process_comms: bool = True
++
++    def ros_arguments(self) -> list[str]:
++        args: list[str] = []
++        for path in self.parameter_files:
++            args += ["--params-file", os.fspath(path)]
++        for key, value in {**self.parameters, "use_sim_time": True}.items():
++            text = yaml.safe_dump(value, default_flow_style=True).strip()
++            text = text.removesuffix("\n...").removesuffix("...").strip()
++            args += ["-p", f"{key}:={text}"]
++        for src, dst in self.remappings.items():
++            args += ["-r", f"{src}:={dst}"]
++        return args
++
++
++@dataclass
++class PlannerConfig:
++    """The planners under test and the test's ends of their topics."""
++
++    components: Sequence[ComponentConfig]
++    #: Executors, spun in this order every tick. Several components may share one.
++    execution_order: Sequence[str]
++    #: PlanningInput field -> topic the planners read it on.
++    inputs: Mapping[str, TopicRef] = field(default_factory=dict)
++    #: PlanningOutput field -> topic the planners publish it on.
++    outputs: Mapping[str, TopicRef] = field(default_factory=dict)
++    #: Planner-specific inputs and outputs (PlanningInput.extra / PlanningOutput.extra).
++    extra_inputs: Mapping[str, TopicSpec] = field(default_factory=dict)
++    extra_outputs: Mapping[str, TopicSpec] = field(default_factory=dict)
++    clock_topic: str = "/clock"
++    #: The longest one executor may spin per tick (wall clock; a callback is never cut short).
++    spin_max_duration_s: float = 1.0
++    #: The longest the inputs of a tick may take to reach the planners' readers (wall clock).
++    delivery_timeout_s: float = 1.0
++    #: The longest setup may wait for every input and output topic to connect (wall clock).
++    setup_timeout_s: float = 10.0
++    #: Inputs and outputs that must be connected before the first tick; None: all of them.
++    required_connections: Optional[Sequence[str]] = None
++    domain_id: Optional[int] = None
++
++
++def _resolve(name: str, ref: TopicRef, types: Mapping[str, str], publish: bool) -> TopicSpec:
++    if isinstance(ref, TopicSpec):
++        return ref
++    return TopicSpec(
++        topic=ref,
++        msg_type=get_message(types[name]),
++        transient_local=publish and name in TRANSIENT_LOCAL_INPUTS,
++    )
++
++
++class PlannerAdapter:
++    """Autoware planners in this process, ticked by the scenario test.
++
++    ``with PlannerAdapter(config) as planner: output = planner.tick(inputs)``
++    """
++
++    def __init__(self, config: PlannerConfig) -> None:
++        unknown = {c.executor for c in config.components} - set(config.execution_order)
++        if unknown:
++            raise ValueError(f"executors {sorted(unknown)} are not in execution_order")
++        for name in config.inputs:
++            if name not in INPUT_TYPES:
++                raise ValueError(f"{name!r} is not a PlanningInput field")
++        for name in config.outputs:
++            if name not in OUTPUT_TYPES:
++                raise ValueError(f"{name!r} is not a PlanningOutput field")
++        self.config = config
++        self._inputs = {
++            **{n: _resolve(n, r, INPUT_TYPES, True) for n, r in config.inputs.items()},
++            **config.extra_inputs,
++        }
++        self._outputs = {
++            **{n: _resolve(n, r, OUTPUT_TYPES, False) for n, r in config.outputs.items()},
++            **config.extra_outputs,
++        }
++        self._closed = False
++        self._latest: dict[str, Any] = {}
++        self._received_at: dict[str, float] = {}
++        self._time: Optional[float] = None
++        #: Wall seconds each executor spent in its last tick, by name.
++        self.last_spin_s: dict[str, float] = {}
++
++    # -- lifecycle ------------------------------------------------------------------------
++
++    def __enter__(self) -> "PlannerAdapter":
++        self.start()
++        return self
++
++    def __exit__(self, *exc: object) -> None:
++        self.close()
++
++    def start(self) -> None:
++        from autoware_testing import _planning_native as native
++
++        cfg = self.config
++        domain_id = cfg.domain_id
++        if domain_id is None and os.environ.get("ROS_DOMAIN_ID"):
++            domain_id = int(os.environ["ROS_DOMAIN_ID"])
++        self._context = native.Context(["autoware_testing_planning"], domain_id)
++        self._executors = {
++            name: native.SingleThreadedExecutor(self._context) for name in cfg.execution_order
++        }
++        self._io_executor = native.SingleThreadedExecutor(self._context)
++        self._io = native.IoNode(self._context, "planning_scenario_test_io", False)
++        self._io_executor.add_node(self._io.node_base())
++        self._loader = native.ComponentLoader(self._context, "planning_scenario_test_container")
++        try:
++            for spec in (TopicSpec(cfg.clock_topic, Clock, reliable=False),):
++                self._io.add_publisher(spec.topic, spec.type_name, 1, spec.reliable, False)
++            for spec in self._inputs.values():
++                self._io.add_publisher(
++                    spec.topic, spec.type_name, spec.depth, spec.reliable, spec.transient_local
++                )
++            for spec in self._outputs.values():
++                self._io.add_subscription(
++                    spec.topic, spec.type_name, spec.depth, spec.reliable, spec.transient_local
++                )
++            for component in cfg.components:
++                name = self._loader.load(
++                    self._executors[component.executor],
++                    component.package,
++                    component.plugin,
++                    component.name,
++                    component.namespace,
++                    component.ros_arguments(),
++                    component.use_intra_process_comms,
++                )
++                _LOG.info(
++                    "loaded %s (%s) on executor %r", name, component.plugin, component.executor
++                )
++            self._wait_connected()
++        except BaseException:
++            self.close()
++            raise
++
++    def close(self) -> None:
++        if self._closed:
++            return
++        self._closed = True
++        loader = getattr(self, "_loader", None)
++        if loader is not None:
++            loader.unload_all()
++        context = getattr(self, "_context", None)
++        if context is not None:
++            context.shutdown()
++
++    def _wait_connected(self) -> None:
++        """Wait until every topic of the test has a planner at its other end.
++
++        A topic left unconnected is a remapping or a QoS that does not match: the test would
++        otherwise run its whole scenario against a planner that never hears it.
++        """
++        required = self.config.required_connections
++        pending = {
++            name for name in [*self._inputs, *self._outputs] if required is None or name in required
++        }
++        deadline = time.monotonic() + self.config.setup_timeout_s
++        while pending and time.monotonic() < deadline:
++            for name in list(pending):
++                if name in self._inputs:
++                    connected = self._io.subscription_count(self._inputs[name].topic) > 0
++                else:
++                    connected = self._io.publisher_count(self._outputs[name].topic) > 0
++                if connected:
++                    pending.discard(name)
++            self._spin_all(0.01)
++            time.sleep(0.01)
++        if pending:
++            detail = ", ".join(
++                f"{n} ({(self._inputs.get(n) or self._outputs[n]).topic})" for n in sorted(pending)
++            )
++            graph = self._io.topic_names_and_types()
++            raise PlannerNotReadyError(
++                f"not connected after {self.config.setup_timeout_s} s: {detail}. "
++                f"Topics in the graph: {sorted(graph)}"
++            )
++
++    # -- ticking --------------------------------------------------------------------------
++
++    def make_input(self, seconds: float, **messages: Any) -> PlanningInput:
++        """Build a PlanningInput at ``seconds`` of sim time; unknown names go to ``extra``."""
++        standard = {k: v for k, v in messages.items() if k in INPUT_TYPES}
++        extra = {k: v for k, v in messages.items() if k not in INPUT_TYPES}
++        return PlanningInput(stamp=to_time(seconds), extra=extra, **standard)
++
++    def tick(self, inputs: PlanningInput) -> PlanningOutput:
++        now = to_seconds(inputs.stamp)
++        if self._time is not None and now < self._time:
++            raise ValueError(f"time went backwards: {now} after {self._time}")
++        # Messages a planner left on our readers since the last tick belong to the last tick.
++        if self._time is not None:
++            self._collect(self._time)
++        self._time = now
++
++        self._io.publish(self.config.clock_topic, serialize_message(Clock(clock=inputs.stamp)))
++        published = []
++        for name, msg in inputs.messages().items():
++            if name not in self._inputs:
++                raise KeyError(f"no topic configured for input {name!r}")
++            spec = self._inputs[name]
++            self._io.publish(spec.topic, serialize_message(msg))
++            if spec.reliable:
++                published.append(spec.topic)
++        for topic in published:
++            if not self._io.wait_for_all_acked(topic, self.config.delivery_timeout_s):
++                _LOG.warning("input on %s was not acknowledged within the timeout", topic)
++
++        for name in self.config.execution_order:
++            start = time.perf_counter()
++            self._executors[name].spin_all(self.config.spin_max_duration_s)
++            self.last_spin_s[name] = time.perf_counter() - start
++        self._io_executor.spin_all(self.config.spin_max_duration_s)
++        updated = self._collect(now)
++        return self._output(inputs, updated)
++
++    def _spin_all(self, max_duration_s: float) -> None:
++        for name in self.config.execution_order:
++            self._executors[name].spin_some(max_duration_s)
++        self._io_executor.spin_some(max_duration_s)
++
++    def _collect(self, now: float) -> set[str]:
++        updated = set()
++        for name, spec in self._outputs.items():
++            received = self._io.take(spec.topic)
++            if received:
++                self._latest[name] = deserialize_message(received[-1], spec.msg_type)
++                self._received_at[name] = now
++                updated.add(name)
++        return updated
++
++    def _output(self, inputs: PlanningInput, updated: set[str]) -> PlanningOutput:
++        standard = {k: v for k, v in self._latest.items() if k in OUTPUT_TYPES}
++        extra = {k: v for k, v in self._latest.items() if k not in OUTPUT_TYPES}
++        return PlanningOutput(
++            stamp=inputs.stamp,
++            extra=extra,
++            updated_fields=frozenset(updated),
++            received_at=dict(self._received_at),
++            **standard,
++        )
+diff --git a/testing/autoware_testing/autoware_testing/planning/carla_scenario.py b/testing/autoware_testing/autoware_testing/planning/carla_scenario.py
+new file mode 100644
+index 0000000..6e79c23
+--- /dev/null
++++ b/testing/autoware_testing/autoware_testing/planning/carla_scenario.py
+@@ -0,0 +1,450 @@
++# Copyright 2026 The Autoware Foundation
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++"""PlannerAdapter behind autoware_carla_scenario's existing driver-policy hook.
++
++autoware_carla_scenario already hands the ego to a policy in its own process, called from its
++ScenarioRunner's tick loop (``ego.entity=carla_driver driver.policy=module:factory
++driver.transport=direct``), and tracks the policy's plan with its TrajectoryFollower. This module
++is that policy: every policy step it builds a PlanningInput from the step's ground truth, ticks
++the planners, and returns their trajectory. The runner, the simulator (mini-carla or CARLA), the
++follower, the conditions and the result files are the framework's own.
++
++Imported only where autoware_carla_scenario is installed (carla_driver_interface comes with it).
++"""
++
++from __future__ import annotations
++
++from dataclasses import dataclass
++from dataclasses import field
++import json
++import logging
++import math
++import os
++from pathlib import Path
++from typing import Any
++from typing import Callable
++from typing import Optional
++
++from autoware_map_msgs.msg import MapProjectorInfo
++from carla_driver_interface.driver import BaseDriver
++from carla_driver_interface.driver import DriveContext
++from carla_driver_interface.driver import DriveResult
++from carla_driver_interface.driver import SessionState
++from carla_driver_interface.geometry import Pose as RigPose
++from carla_driver_interface.geometry import Trajectory as RigTrajectory
++import numpy as np
++
++from .adapter import PlannerAdapter
++from .adapter import PlannerConfig
++from . import ground_truth as gt
++from .interfaces import PlanningInput
++from .interfaces import PlanningOutput
++from .interfaces import to_time
++
++_LOG = logging.getLogger(__name__)
++
++#: Builds the planner-specific inputs of a tick: (sim seconds, first tick) -> {name: message}.
++ExtraInputs = Callable[[float, bool], dict]
++
++
++@dataclass
++class ScenarioDriverConfig:
++    #: The planners: a config, or a factory given the scenario's Lanelet2 map path
++    #: (:func:`scenario_lanelet2_map`), so one pipeline runs on every scenario's map.
++    planner: PlannerConfig | Callable[[str], PlannerConfig]
++    #: Close the loop on the planners' trajectory; False: the ego follows the route
++    #: (carla_driver_interface's route_follower) and the planners are only evaluated.
++    closed_loop: bool = True
++    #: Published once, on the first tick, for an in-process autoware_map_loader to load the map.
++    map_projector_info: Optional[MapProjectorInfo] = None
++    #: map = local + offset; None: the scenario's own MapManager.mgrs_offset (same process).
++    map_offset: Optional[tuple[float, float, float]] = None
++    #: Constant-velocity prediction of the ground-truth objects.
++    prediction_horizon_s: float = 8.0
++    prediction_step_s: float = 0.5
++    extra_inputs: Optional[ExtraInputs] = None
++    #: Where each tick's evaluation record goes (JSON lines); None: $PLANNING_SCENARIO_LOG or none.
++    log_path: Optional[str] = None
++    lanelet_search_radius_m: float = 2.0
++
++
++def scenario_lanelet2_map() -> str:
++    """Return the Lanelet2 map the running scenario loaded.
++
++    ``PLANNING_SCENARIO_LANELET2_MAP`` wins; otherwise the scenario's own ``map.lanelet2_path``
++    from the Hydra config of the run (the driver runs in the scenario process).
++    """
++    path = os.environ.get("PLANNING_SCENARIO_LANELET2_MAP")
++    if path:
++        return path
++    from hydra.core.hydra_config import HydraConfig
++
++    if not HydraConfig.initialized():
++        raise RuntimeError(
++            "no Hydra run to read map.lanelet2_path from; " "set PLANNING_SCENARIO_LANELET2_MAP"
++        )
++    from omegaconf import OmegaConf
++
++    # Hydra saves the job's config in the run's output directory; the scenario plugins
++    # registered their resolvers in this process, so it resolves here as it did for the run.
++    saved = Path(HydraConfig.get().runtime.output_dir) / HydraConfig.get().output_subdir
++    cfg = OmegaConf.load(saved / "config.yaml")
++    path = OmegaConf.select(cfg, "map.lanelet2_path")
++    if not path:
++        raise RuntimeError(f"{saved / 'config.yaml'}: the scenario's map has no lanelet2_path")
++    return str(path)
++
++
++@dataclass
++class _Session:
++    planner: PlannerAdapter
++    planner_config: PlannerConfig
++    offset: tuple[float, float, float]
++    first: bool = True
++    route_sent: bool = False
++    log: Any = None
++    ticks: int = 0
++    records: list = field(default_factory=list)
++
++
++class PlanningScenarioDriver(BaseDriver):
++    """Autoware planners, in this process, as the ego's driver policy."""
++
++    name = "autoware_planning"
++
++    def __init__(self, config: ScenarioDriverConfig) -> None:
++        self.config = config
++        self._session: Optional[_Session] = None
++        self._fallback: Optional[BaseDriver] = None
++        if not config.closed_loop:
++            from carla_driver_interface.policies.route_follower import RouteFollowerPolicy
++
++            self._fallback = RouteFollowerPolicy()
++
++    # -- session ---------------------------------------------------------------------------
++
++    def on_session_start(self, session: SessionState) -> None:
++        planner_config = self.config.planner
++        if not isinstance(planner_config, PlannerConfig):
++            planner_config = planner_config(scenario_lanelet2_map())
++        planner = PlannerAdapter(planner_config)
++        planner.start()
++        log_path = self.config.log_path or os.environ.get("PLANNING_SCENARIO_LOG")
++        log = None
++        if log_path:
++            Path(log_path).parent.mkdir(parents=True, exist_ok=True)
++            log = open(log_path, "a", encoding="utf-8")
++        self._session = _Session(
++            planner=planner, planner_config=planner_config, offset=self._map_offset(), log=log
++        )
++        _LOG.info(
++            "planners started for session %s (map offset %s)", session.uuid, self._session.offset
++        )
++
++    def on_session_close(self, session: SessionState) -> None:
++        if self._session is None:
++            return
++        self._session.planner.close()
++        if self._session.log is not None:
++            self._session.log.close()
++        _LOG.info("planners closed after %d ticks", self._session.ticks)
++        self._session = None
++
++    def _map_offset(self) -> tuple[float, float, float]:
++        if self.config.map_offset is not None:
++            return self.config.map_offset
++        from autoware_carla_scenario.coordinate.map_manager import MapManager
++
++        manager = MapManager.get_instance()
++        ox, oy = manager.mgrs_offset
++        # local is CARLA's world with y mirrored (the OpenDRIVE frame); map is the Lanelet2
++        # map's own frame (its local_x / local_y): xy differ by the MGRS offset, z by z_offset.
++        return (float(ox), float(oy), float(manager.z_offset))
++
++    # -- tick ------------------------------------------------------------------------------
++
++    def drive(self, ctx: DriveContext) -> DriveResult:
++        s = self._session
++        assert s is not None, "drive() outside a session"
++        seconds = ctx.time_now_us * 1e-6
++        inputs = self.build_input(ctx, s)
++        output = s.planner.tick(inputs)
++        s.first = False
++        s.ticks += 1
++        record = self._record(seconds, ctx, output, s)
++        if s.log is not None:
++            s.log.write(json.dumps(record) + "\n")
++            s.log.flush()
++
++        if self._fallback is not None:
++            result = self._fallback.drive(ctx)
++        else:
++            result = DriveResult(trajectory_in_rig=self._plan_in_rig(ctx, output, s))
++            if os.environ.get("PLANNING_SCENARIO_DEBUG") and s.log is not None:
++                plan = result.trajectory_in_rig
++                s.log.write(
++                    json.dumps(
++                        {
++                            "t": seconds,
++                            "debug.plan_len": len(plan),
++                            "debug.plan_last": [
++                                round((plan.timestamps_us[-1] - ctx.time_now_us) * 1e-6, 2),
++                                *[round(float(v), 2) for v in plan.poses[-1].position[:2]],
++                            ],
++                            "debug.plan": [
++                                [
++                                    round((t - ctx.time_now_us) * 1e-6, 2),
++                                    round(float(p.position[0]), 3),
++                                    round(float(p.position[1]), 3),
++                                ]
++                                for t, p in list(zip(plan.timestamps_us, plan.poses))[:12]
++                            ],
++                        }
++                    )
++                    + "\n"
++                )
++        result.debug_scalars.update(
++            {k: float(v) for k, v in record.items() if isinstance(v, (int, float))}
++        )
++        return result
++
++    def build_input(self, ctx: DriveContext, s: _Session) -> PlanningInput:
++        seconds = ctx.time_now_us * 1e-6
++        stamp = to_time(seconds)
++        session = ctx.session
++        with session.lock:
++            local_to_rig = session.latest_pose()
++            dyn = session.latest_dynamic_state()
++            route_rig = np.array(session.route_waypoints_in_rig, dtype=np.float64)
++        assert local_to_rig is not None, "no ego pose"
++        ego_map = self._to_map_pose(local_to_rig, s.offset)
++        lin = _vec(dyn.linear_velocity) if dyn is not None else (0.0, 0.0, 0.0)
++        ang = _vec(dyn.angular_velocity) if dyn is not None else (0.0, 0.0, 0.0)
++        acc = _vec(dyn.linear_acceleration) if dyn is not None else (0.0, 0.0, 0.0)
++
++        actors = []
++        data = ctx.renderer_data
++        if data is not None:
++            for a in data.actors:
++                p = RigPose.from_proto(a.pose_local_to_aabb)
++                v = _vec(a.dynamic_state.linear_velocity)
++                actors.append(
++                    gt.ActorState(
++                        actor_id=a.track_id,
++                        type_id=a.type_id,
++                        x=float(p.position[0]) + s.offset[0],
++                        y=float(p.position[1]) + s.offset[1],
++                        z=float(p.position[2]) + s.offset[2],
++                        yaw=p.yaw,
++                        length=a.aabb.size_x,
++                        width=a.aabb.size_y,
++                        height=a.aabb.size_z,
++                        vx=v[0],
++                        vy=v[1],
++                        vz=v[2],
++                    )
++                )
++
++        inputs = PlanningInput(
++            stamp=stamp,
++            odometry=gt.ego_odometry(stamp, ego_map, lin, ang),
++            acceleration=gt.ego_acceleration(stamp, acc),
++            predicted_objects=gt.predicted_objects(
++                stamp, actors, self.config.prediction_horizon_s, self.config.prediction_step_s
++            ),
++        )
++        if s.first and self.config.map_projector_info is not None:
++            inputs.extra["map_projector_info"] = self.config.map_projector_info
++        if not s.route_sent and len(route_rig) >= 2:
++            route_map = local_to_rig.transform_points(route_rig) + np.asarray(s.offset)
++            inputs.route = self._route(stamp, ego_map, route_map)
++            s.route_sent = inputs.route is not None
++        if self.config.extra_inputs is not None:
++            inputs.extra.update(self.config.extra_inputs(seconds, s.first))
++        # Only what the planners were configured to read is published.
++        configured = set(s.planner_config.inputs) | set(s.planner_config.extra_inputs)
++        for name in ("odometry", "acceleration", "predicted_objects", "route"):
++            if name not in configured:
++                setattr(inputs, name, None)
++        inputs.extra = {k: v for k, v in inputs.extra.items() if k in configured}
++        return inputs
++
++    @staticmethod
++    def _to_map_pose(local_to_rig: RigPose, offset) -> Any:
++        p = local_to_rig.position
++        return gt.make_pose(
++            p[0] + offset[0], p[1] + offset[1], p[2] + offset[2], local_to_rig.quat_xyzw
++        )
++
++    def _route(self, stamp, ego_map, route_map: np.ndarray):
++        """Match the route window onto the scenario's Lanelet2 map, as lanelets."""
++        from autoware_carla_scenario.coordinate.map_manager import MapManager
++        import lanelet2
++
++        manager = MapManager.get_instance()
++        llmap, graph = manager.lanelet_map, manager.routing_graph
++        # The framework's map may sit in another frame than Autoware's (MGRS vs local tags):
++        # both are the same translation of one map, measured here once.
++        sequence: list[int] = []
++        for i in range(len(route_map)):
++            j = min(i + 1, len(route_map) - 1)
++            k = max(j - 1, 0)
++            heading = math.atan2(
++                route_map[j][1] - route_map[k][1], route_map[j][0] - route_map[k][0]
++            )
++            point = lanelet2.core.BasicPoint2d(float(route_map[i][0]), float(route_map[i][1]))
++            best = None
++            for dist, ll in lanelet2.geometry.findWithin2d(
++                llmap.laneletLayer, point, self.config.lanelet_search_radius_m
++            ):
++                yaw = _lanelet_heading(ll, point)
++                dyaw = abs(math.remainder(yaw - heading, 2 * math.pi))
++                if dyaw > math.radians(45):
++                    continue
++                connects = (
++                    not sequence
++                    or ll.id == sequence[-1]
++                    or any(n.id == ll.id for n in graph.following(llmap.laneletLayer[sequence[-1]]))
++                )
++                score = (not connects, dist, dyaw)
++                if best is None or score < best[0]:
++                    best = (score, ll.id)
++            if best is not None and (not sequence or sequence[-1] != best[1]):
++                sequence.append(best[1])
++        if not sequence:
++            _LOG.error("the route matched no lanelet of the map")
++            return None
++        last = route_map[-1]
++        prev = route_map[-2]
++        goal = gt.make_pose(
++            last[0], last[1], last[2], _quat(math.atan2(last[1] - prev[1], last[0] - prev[0]))
++        )
++        _LOG.info("route over lanelets %s", sequence)
++        return gt.lanelet_route(stamp, ego_map, goal, sequence)
++
++    def _plan_in_rig(self, ctx: DriveContext, output: PlanningOutput, s: _Session) -> RigTrajectory:
++        session = ctx.session
++        with session.lock:
++            local_to_rig = session.latest_pose()
++        plan = RigTrajectory.empty()
++        timed = []
++        if output.trajectory is not None:
++            ego = local_to_rig.position
++            timed = gt.trajectory_to_timed_poses(
++                output.trajectory,
++                ctx.time_now_us * 1e-6,
++                ego_xy=(ego[0] + s.offset[0], ego[1] + s.offset[1]),
++            )
++        if len(timed) < 2:
++            # No plan (yet): hold the ego where it is.
++            for i in range(10):
++                plan.append(ctx.time_now_us + (i + 1) * 100_000, local_to_rig)
++            return plan.transform(local_to_rig.inverse())
++        now_us = ctx.time_now_us
++        for p in timed:
++            t_us = int(round(p.t * 1e6))
++            if t_us <= now_us or (len(plan) and t_us <= plan.timestamps_us[-1]):
++                continue
++            plan.append(
++                t_us,
++                RigPose.from_xyz_yaw(
++                    p.x - s.offset[0], p.y - s.offset[1], p.z - s.offset[2], p.yaw
++                ),
++            )
++        return plan.transform(local_to_rig.inverse())
++
++    def _record(self, seconds: float, ctx: DriveContext, output: PlanningOutput, s: _Session):
++        record: dict[str, Any] = {"t": seconds, "tick": s.ticks}
++        for name in s.planner._outputs:
++            record[f"updated.{name}"] = int(output.updated(name))
++            age = output.age(name)
++            if age is not None:
++                record[f"age.{name}"] = age
++        for name, wall in s.planner.last_spin_s.items():
++            record[f"spin_s.{name}"] = wall
++        traj = output.trajectory
++        if traj is not None:
++            v = [p.longitudinal_velocity_mps for p in traj.points]
++            record["trajectory.points"] = len(v)
++            record["trajectory.finite"] = int(
++                all(
++                    math.isfinite(x)
++                    for p in traj.points
++                    for x in (p.pose.position.x, p.pose.position.y, p.longitudinal_velocity_mps)
++                )
++            )
++            if v:
++                record["trajectory.v0"] = v[0]
++                record["trajectory.v_max"] = max(v)
++                stop = next((i for i, x in enumerate(v) if abs(x) < 1e-3), None)
++                if stop is not None:
++                    pts = traj.points
++                    record["trajectory.stop_distance_m"] = sum(
++                        math.dist(
++                            (a.pose.position.x, a.pose.position.y),
++                            (b.pose.position.x, b.pose.position.y),
++                        )
++                        for a, b in zip(pts[:stop], pts[1 : stop + 1])
++                    )
++        with ctx.session.lock:
++            dyn = ctx.session.latest_dynamic_state()
++            local_to_rig = ctx.session.latest_pose()
++        if traj is not None and traj.points and local_to_rig is not None:
++            ex = local_to_rig.position[0] + s.offset[0]
++            ey = local_to_rig.position[1] + s.offset[1]
++            d = [math.dist((p.pose.position.x, p.pose.position.y), (ex, ey)) for p in traj.points]
++            i = d.index(min(d))
++            record["trajectory.nearest_m"] = d[i]
++            record["trajectory.v_at_ego"] = traj.points[i].longitudinal_velocity_mps
++            if os.environ.get("PLANNING_SCENARIO_DEBUG"):
++                record["debug.v_ahead"] = [
++                    round(p.longitudinal_velocity_mps, 2) for p in traj.points[i : i + 30]
++                ]
++                record["debug.ds_ahead"] = [
++                    round(
++                        math.dist(
++                            (a.pose.position.x, a.pose.position.y),
++                            (b.pose.position.x, b.pose.position.y),
++                        ),
++                        2,
++                    )
++                    for a, b in zip(traj.points[i : i + 30], traj.points[i + 1 : i + 31])
++                ]
++        if dyn is not None:
++            record["ego.speed_mps"] = math.hypot(dyn.linear_velocity.x, dyn.linear_velocity.y)
++        return record
++
++
++def _vec(v) -> tuple[float, float, float]:
++    return (float(v.x), float(v.y), float(v.z))
++
++
++def _quat(yaw: float) -> tuple[float, float, float, float]:
++    return (0.0, 0.0, math.sin(yaw / 2.0), math.cos(yaw / 2.0))
++
++
++def _lanelet_heading(ll, point) -> float:
++    import lanelet2
++
++    center = ll.centerline
++    best = None
++    for a, b in zip(center, list(center)[1:]):
++        d = lanelet2.geometry.distance(
++            lanelet2.core.BasicPoint2d(point.x, point.y),
++            lanelet2.core.BasicPoint2d((a.x + b.x) / 2, (a.y + b.y) / 2),
++        )
++        if best is None or d < best[0]:
++            best = (d, math.atan2(b.y - a.y, b.x - a.x))
++    return best[1] if best else 0.0
+diff --git a/testing/autoware_testing/autoware_testing/planning/fixtures.py b/testing/autoware_testing/autoware_testing/planning/fixtures.py
+new file mode 100644
+index 0000000..f3bd35e
+--- /dev/null
++++ b/testing/autoware_testing/autoware_testing/planning/fixtures.py
+@@ -0,0 +1,92 @@
++# Copyright 2026 The Autoware Foundation
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++"""pytest fixtures for planning tests.
++
++Use them from a test module or ``conftest.py``::
++
++    pytest_plugins = ["autoware_testing.planning.fixtures"]
++
++``planner_adapter`` drives planners tick by tick from the test itself (no scenario, no
++simulator); ``planning_scenario`` runs a whole closed-loop scenario in the scenario
++environment and returns its :class:`~autoware_testing.planning.scenario_test.ScenarioRun`.
++"""
++
++from __future__ import annotations
++
++from pathlib import Path
++from typing import Callable
++from typing import Iterator
++from typing import Optional
++from typing import Sequence
++
++import pytest
++
++from .adapter import PlannerAdapter
++from .adapter import PlannerConfig
++from .scenario_test import ScenarioEnvironmentMissing
++from .scenario_test import ScenarioRun
++from .scenario_test import find_scenario_python
++from .scenario_test import run_planning_scenario
++
++
++@pytest.fixture
++def planner_adapter() -> Iterator[Callable[[PlannerConfig], PlannerAdapter]]:
++    """Start planners from a :class:`PlannerConfig`; every one started is closed after the test.
++
++    Only one adapter runs at a time (they share the process's default rclcpp context).
++    """
++    started: list[PlannerAdapter] = []
++
++    def start(config: PlannerConfig) -> PlannerAdapter:
++        adapter = PlannerAdapter(config)
++        adapter.start()
++        started.append(adapter)
++        return adapter
++
++    yield start
++    for adapter in reversed(started):
++        adapter.close()
++
++
++@pytest.fixture
++def planning_scenario(tmp_path: Path, request: pytest.FixtureRequest) -> Callable[..., ScenarioRun]:
++    """Run a scenario with a planner pipeline as the ego's driver.
++
++    ``planning_scenario(policy, overrides, pythonpath=(), timeout_s=600)``; the test is
++    skipped when the scenario environment is not installed.
++    """
++    try:
++        python = find_scenario_python()
++    except ScenarioEnvironmentMissing as missing:
++        pytest.skip(str(missing))
++
++    def run(
++        policy: str,
++        overrides: Sequence[str],
++        pythonpath: Sequence[str] = (),
++        timeout_s: float = 600.0,
++        name: Optional[str] = None,
++    ) -> ScenarioRun:
++        test_name = name or request.node.name
++        return run_planning_scenario(
++            test_name,
++            policy,
++            overrides,
++            tmp_path / test_name,
++            pythonpath=pythonpath,
++            timeout_s=timeout_s,
++            python=python,
++        )
++
++    return run
+diff --git a/testing/autoware_testing/autoware_testing/planning/ground_truth.py b/testing/autoware_testing/autoware_testing/planning/ground_truth.py
+new file mode 100644
+index 0000000..0529ed0
+--- /dev/null
++++ b/testing/autoware_testing/autoware_testing/planning/ground_truth.py
+@@ -0,0 +1,340 @@
++# Copyright 2026 The Autoware Foundation
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++"""Simulation ground truth as the Autoware messages a planner reads, and plans back.
++
++Pure functions over plain numbers, so they are tested without a simulator:
++
++- the ego's state -> nav_msgs/Odometry, geometry_msgs/AccelWithCovarianceStamped
++- other road users -> autoware_perception_msgs/PredictedObjects (constant velocity)
++- a lanelet sequence -> autoware_planning_msgs/LaneletRoute
++- autoware_planning_msgs/Trajectory -> timed poses (what a trajectory follower tracks)
++
++Frames: ``map`` is Autoware's map frame; the ego's pose is that of ``base_link`` (the rear
++axle). Callers bring their simulator's frames to these (carla_scenario.py does for CARLA).
++"""
++
++from __future__ import annotations
++
++from dataclasses import dataclass
++import math
++from typing import Iterable
++from typing import Optional
++from typing import Sequence
++import uuid
++
++from autoware_perception_msgs.msg import ObjectClassification
++from autoware_perception_msgs.msg import PredictedObject
++from autoware_perception_msgs.msg import PredictedObjectKinematics
++from autoware_perception_msgs.msg import PredictedObjects
++from autoware_perception_msgs.msg import PredictedPath
++from autoware_perception_msgs.msg import Shape
++from autoware_planning_msgs.msg import LaneletPrimitive
++from autoware_planning_msgs.msg import LaneletRoute
++from autoware_planning_msgs.msg import LaneletSegment
++from builtin_interfaces.msg import Duration
++from builtin_interfaces.msg import Time
++from geometry_msgs.msg import AccelWithCovarianceStamped
++from geometry_msgs.msg import Point
++from geometry_msgs.msg import Pose
++from geometry_msgs.msg import Quaternion
++from geometry_msgs.msg import Vector3
++from nav_msgs.msg import Odometry
++from std_msgs.msg import Header
++from unique_identifier_msgs.msg import UUID
++
++MAP_FRAME = "map"
++BASE_LINK = "base_link"
++
++#: uuid5 namespace of the objects a test makes from simulator actors.
++_OBJECT_NAMESPACE = uuid.UUID("6f0b8f4e-4c55-4d0e-9a53-6b1d3e0c9a11")
++
++
++def quaternion_from_yaw(yaw: float) -> Quaternion:
++    return Quaternion(x=0.0, y=0.0, z=math.sin(yaw / 2.0), w=math.cos(yaw / 2.0))
++
++
++def yaw_from_quaternion(q: Quaternion) -> float:
++    return math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
++
++
++def make_pose(x: float, y: float, z: float, quat_xyzw: Sequence[float]) -> Pose:
++    qx, qy, qz, qw = (float(v) for v in quat_xyzw)
++    return Pose(
++        position=Point(x=float(x), y=float(y), z=float(z)),
++        orientation=Quaternion(x=qx, y=qy, z=qz, w=qw),
++    )
++
++
++def ego_odometry(
++    stamp: Time,
++    pose: Pose,
++    linear_velocity: Sequence[float],
++    angular_velocity: Sequence[float],
++) -> Odometry:
++    """Build the ego's odometry as localization publishes it: pose in ``map``, twist in ``base_link``."""
++    msg = Odometry(header=Header(stamp=stamp, frame_id=MAP_FRAME), child_frame_id=BASE_LINK)
++    msg.pose.pose = pose
++    msg.twist.twist.linear = Vector3(
++        x=float(linear_velocity[0]), y=float(linear_velocity[1]), z=float(linear_velocity[2])
++    )
++    msg.twist.twist.angular = Vector3(
++        x=float(angular_velocity[0]), y=float(angular_velocity[1]), z=float(angular_velocity[2])
++    )
++    return msg
++
++
++def ego_acceleration(
++    stamp: Time, linear_acceleration: Sequence[float]
++) -> AccelWithCovarianceStamped:
++    """Build the ego's acceleration in ``base_link``, as ``autoware_twist2accel`` publishes it."""
++    msg = AccelWithCovarianceStamped(header=Header(stamp=stamp, frame_id=BASE_LINK))
++    msg.accel.accel.linear = Vector3(
++        x=float(linear_acceleration[0]),
++        y=float(linear_acceleration[1]),
++        z=float(linear_acceleration[2]),
++    )
++    return msg
++
++
++@dataclass
++class ActorState:
++    """One road user other than the ego, in ``map``."""
++
++    actor_id: str
++    type_id: str
++    #: Centre of its bounding box.
++    x: float
++    y: float
++    z: float
++    yaw: float
++    #: Full size of the box (not half): length, width, height.
++    length: float
++    width: float
++    height: float
++    #: Velocity in ``map``.
++    vx: float
++    vy: float
++    vz: float = 0.0
++
++
++def object_uuid(actor_id: str) -> UUID:
++    """Return a UUID stable for an actor id across ticks and runs (never the raw id)."""
++    return UUID(uuid=list(uuid.uuid5(_OBJECT_NAMESPACE, str(actor_id)).bytes))
++
++
++def classify(type_id: str) -> int:
++    label = ObjectClassification
++    if type_id.startswith("walker."):
++        return label.PEDESTRIAN
++    if type_id.startswith("vehicle."):
++        name = type_id.lower()
++        if any(k in name for k in ("bh.crossbike", "diamondback", "gazelle")):
++            return label.BICYCLE
++        if any(k in name for k in ("harley", "kawasaki", "yamaha", "vespa")):
++            return label.MOTORCYCLE
++        if any(k in name for k in ("bus",)):
++            return label.BUS
++        if any(k in name for k in ("truck", "firetruck", "carlacola", "ambulance", "sprinter")):
++            return label.TRUCK
++        return label.CAR
++    return label.UNKNOWN
++
++
++def predicted_objects(
++    stamp: Time,
++    actors: Iterable[ActorState],
++    horizon_s: float = 8.0,
++    time_step_s: float = 0.5,
++) -> PredictedObjects:
++    """Ground-truth objects with one constant-velocity path each, all with probability 1."""
++    msg = PredictedObjects(header=Header(stamp=stamp, frame_id=MAP_FRAME))
++    steps = max(1, int(round(horizon_s / time_step_s)))
++    for actor in actors:
++        obj = PredictedObject(
++            object_id=object_uuid(actor.actor_id),
++            existence_probability=1.0,
++            classification=[ObjectClassification(label=classify(actor.type_id), probability=1.0)],
++            shape=Shape(
++                type=Shape.BOUNDING_BOX,
++                dimensions=Vector3(x=actor.length, y=actor.width, z=actor.height),
++            ),
++        )
++        kin = PredictedObjectKinematics()
++        kin.initial_pose_with_covariance.pose = make_pose(
++            actor.x, actor.y, actor.z, _quat_xyzw(actor.yaw)
++        )
++        # Twist in the object's own frame, as Autoware's trackers publish it.
++        c, s = math.cos(actor.yaw), math.sin(actor.yaw)
++        kin.initial_twist_with_covariance.twist.linear = Vector3(
++            x=c * actor.vx + s * actor.vy, y=-s * actor.vx + c * actor.vy, z=actor.vz
++        )
++        path = PredictedPath(time_step=_duration(time_step_s), confidence=1.0)
++        for i in range(steps + 1):
++            t = i * time_step_s
++            path.path.append(
++                make_pose(
++                    actor.x + actor.vx * t, actor.y + actor.vy * t, actor.z, _quat_xyzw(actor.yaw)
++                )
++            )
++        kin.predicted_paths = [path]
++        obj.kinematics = kin
++        msg.objects.append(obj)
++    return msg
++
++
++def lanelet_route(
++    stamp: Time,
++    start_pose: Pose,
++    goal_pose: Pose,
++    preferred_ids: Sequence[int],
++    neighbors: Optional[Sequence[Sequence[int]]] = None,
++    uuid_seed: str = "route",
++) -> LaneletRoute:
++    """Build a LaneletRoute over ``preferred_ids``, as the mission planner publishes it.
++
++    ``neighbors[i]`` lists the lanelets the ego may change into beside ``preferred_ids[i]``
++    (the preferred one is always among a segment's primitives).
++    """
++    route = LaneletRoute(
++        header=Header(stamp=stamp, frame_id=MAP_FRAME),
++        start_pose=start_pose,
++        goal_pose=goal_pose,
++        uuid=UUID(uuid=list(uuid.uuid5(_OBJECT_NAMESPACE, uuid_seed).bytes)),
++        allow_modification=False,
++    )
++    for i, preferred in enumerate(preferred_ids):
++        ids = [int(preferred), *[int(n) for n in (neighbors[i] if neighbors else ())]]
++        route.segments.append(
++            LaneletSegment(
++                preferred_primitive=LaneletPrimitive(id=int(preferred), primitive_type="lane"),
++                primitives=[
++                    LaneletPrimitive(id=i_, primitive_type="lane") for i_ in dict.fromkeys(ids)
++                ],
++            )
++        )
++    return route
++
++
++@dataclass
++class TimedPose:
++    """A pose to be at a time, in ``map`` (what a trajectory follower tracks)."""
++
++    t: float
++    x: float
++    y: float
++    z: float
++    yaw: float
++
++
++def trajectory_to_timed_poses(
++    trajectory,
++    start_time: float,
++    min_speed_mps: float = 0.01,
++    dwell_s: float = 2.0,
++    time_step_s: float = 0.1,
++    ego_xy: Optional[Sequence[float]] = None,
++) -> list[TimedPose]:
++    """Convert an Autoware Trajectory to poses at the times its speeds reach them.
++
++    ``time_from_start`` is used when it increases; otherwise (path_to_trajectory and most
++    planners leave it zero) each segment takes its length over its mean speed. At the first
++    point whose speed is (near) zero the plan stops: the trajectory ends there and the last pose
++    is held for ``dwell_s``, so a follower that reads speeds from positions and times sees a stop
++    rather than the geometry past it.
++    """
++    points = list(trajectory.points)
++    if ego_xy is not None and len(points) > 1:
++        # Track from the point nearest the ego, as Autoware's controllers do: a planner's
++        # trajectory starts behind the ego (backward_path_length).
++        nearest = min(
++            range(len(points)),
++            key=lambda i: math.dist(
++                (points[i].pose.position.x, points[i].pose.position.y), tuple(ego_xy[:2])
++            ),
++        )
++        points = points[nearest:]
++    if not points:
++        return []
++    use_tfs = all(
++        _seconds(b.time_from_start) > _seconds(a.time_from_start)
++        for a, b in zip(points, points[1:])
++    )
++    out = [_timed(points[0], start_time)]
++    stopped = abs(points[0].longitudinal_velocity_mps) < min_speed_mps
++    for prev, point in zip(points, points[1:]):
++        if stopped:
++            break
++        if use_tfs:
++            t = start_time + _seconds(point.time_from_start)
++        else:
++            v = 0.5 * (abs(prev.longitudinal_velocity_mps) + abs(point.longitudinal_velocity_mps))
++            ds = math.dist(
++                (prev.pose.position.x, prev.pose.position.y),
++                (point.pose.position.x, point.pose.position.y),
++            )
++            if v < min_speed_mps:
++                stopped = True
++                break
++            t = out[-1].t + ds / v
++        out.append(_timed(point, t))
++        stopped = abs(point.longitudinal_velocity_mps) < min_speed_mps
++    out = _resample(out, time_step_s)
++    if stopped:
++        last = out[-1]
++        n = max(1, int(round(dwell_s / time_step_s)))
++        out += [
++            TimedPose(last.t + (i + 1) * time_step_s, last.x, last.y, last.z, last.yaw)
++            for i in range(n)
++        ]
++    return out
++
++
++def _resample(poses: list[TimedPose], dt: float) -> list[TimedPose]:
++    if len(poses) < 2:
++        return poses
++    out = [poses[0]]
++    j = 0
++    t = poses[0].t + dt
++    while t <= poses[-1].t:
++        while poses[j + 1].t < t:
++            j += 1
++        a, b = poses[j], poses[j + 1]
++        r = (t - a.t) / (b.t - a.t) if b.t > a.t else 0.0
++        yaw = a.yaw + r * math.remainder(b.yaw - a.yaw, 2.0 * math.pi)
++        out.append(
++            TimedPose(t, a.x + r * (b.x - a.x), a.y + r * (b.y - a.y), a.z + r * (b.z - a.z), yaw)
++        )
++        t += dt
++    if poses[-1].t - out[-1].t > 1e-6:
++        out.append(poses[-1])
++    return out
++
++
++def _timed(point, t: float) -> TimedPose:
++    p = point.pose.position
++    return TimedPose(t, p.x, p.y, p.z, yaw_from_quaternion(point.pose.orientation))
++
++
++def _quat_xyzw(yaw: float) -> tuple[float, float, float, float]:
++    return (0.0, 0.0, math.sin(yaw / 2.0), math.cos(yaw / 2.0))
++
++
++def _duration(seconds: float) -> Duration:
++    sec = int(seconds // 1)
++    return Duration(sec=sec, nanosec=int(round((seconds - sec) * 1e9)))
++
++
++def _seconds(d) -> float:
++    return d.sec + d.nanosec * 1e-9
+diff --git a/testing/autoware_testing/autoware_testing/planning/interfaces.py b/testing/autoware_testing/autoware_testing/planning/interfaces.py
+new file mode 100644
+index 0000000..0a24b8c
+--- /dev/null
++++ b/testing/autoware_testing/autoware_testing/planning/interfaces.py
+@@ -0,0 +1,160 @@
++# Copyright 2026 The Autoware Foundation
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++"""PlanningInput and PlanningOutput: the existing Autoware messages of one tick, as they are."""
++
++from __future__ import annotations
++
++from dataclasses import dataclass
++from dataclasses import field
++from dataclasses import fields
++from typing import Any
++from typing import Optional
++
++from builtin_interfaces.msg import Time
++
++#: The ROS 2 type of each PlanningInput field.
++INPUT_TYPES: dict[str, str] = {
++    "odometry": "nav_msgs/msg/Odometry",
++    "acceleration": "geometry_msgs/msg/AccelWithCovarianceStamped",
++    "predicted_objects": "autoware_perception_msgs/msg/PredictedObjects",
++    "traffic_signals": "autoware_perception_msgs/msg/TrafficLightGroupArray",
++    "vector_map": "autoware_map_msgs/msg/LaneletMapBin",
++    "route": "autoware_planning_msgs/msg/LaneletRoute",
++    "path": "autoware_planning_msgs/msg/Path",
++    "path_with_lane_id": "autoware_internal_planning_msgs/msg/PathWithLaneId",
++    "trajectory": "autoware_planning_msgs/msg/Trajectory",
++    "candidate_trajectories": "autoware_internal_planning_msgs/msg/CandidateTrajectories",
++    "velocity_limit": "autoware_internal_planning_msgs/msg/VelocityLimit",
++}
++
++#: The ROS 2 type of each PlanningOutput field.
++OUTPUT_TYPES: dict[str, str] = {
++    "path": "autoware_planning_msgs/msg/Path",
++    "path_with_lane_id": "autoware_internal_planning_msgs/msg/PathWithLaneId",
++    "trajectory": "autoware_planning_msgs/msg/Trajectory",
++    "candidate_trajectories": "autoware_internal_planning_msgs/msg/CandidateTrajectories",
++    "scored_candidate_trajectories": (
++        "autoware_internal_planning_msgs/msg/ScoredCandidateTrajectories"
++    ),
++    "planning_factors": "autoware_internal_planning_msgs/msg/PlanningFactorArray",
++    "diagnostics": "diagnostic_msgs/msg/DiagnosticArray",
++}
++
++#: Inputs a planner subscribes with transient-local durability (Autoware's map and route).
++TRANSIENT_LOCAL_INPUTS = frozenset({"vector_map", "route", "velocity_limit"})
++
++
++def ros_type_name(msg_class: type) -> str:
++    """``nav_msgs.msg._odometry.Odometry`` -> ``nav_msgs/msg/Odometry``."""
++    package = msg_class.__module__.split(".")[0]
++    return f"{package}/msg/{msg_class.__name__}"
++
++
++@dataclass
++class TopicSpec:
++    """A topic the test publishes or reads, with the QoS of the planner's end of it."""
++
++    topic: str
++    msg_type: Any  # a ROS 2 message class
++    depth: int = 1
++    reliable: bool = True
++    transient_local: bool = False
++
++    @property
++    def type_name(self) -> str:
++        return ros_type_name(self.msg_type)
++
++
++@dataclass
++class PlanningInput:
++    """What the planners are given at one tick.
++
++    ``None`` publishes nothing this tick; an empty message (no objects, an empty trajectory) is
++    published as given. Static inputs (map, route) are set on the tick they first appear or
++    change, and left ``None`` otherwise: a planner keeps the last one, as it does in Autoware.
++    """
++
++    stamp: Time
++    odometry: Optional[Any] = None
++    acceleration: Optional[Any] = None
++    predicted_objects: Optional[Any] = None
++    traffic_signals: Optional[Any] = None
++    vector_map: Optional[Any] = None
++    route: Optional[Any] = None
++    path: Optional[Any] = None
++    path_with_lane_id: Optional[Any] = None
++    trajectory: Optional[Any] = None
++    candidate_trajectories: Optional[Any] = None
++    velocity_limit: Optional[Any] = None
++    #: Messages for the planner-specific topics of PlannerConfig.extra_inputs, by name.
++    extra: dict[str, Any] = field(default_factory=dict)
++
++    def messages(self) -> dict[str, Any]:
++        """Return the named messages to publish this tick (standard fields, then extras)."""
++        out = {
++            f.name: getattr(self, f.name)
++            for f in fields(self)
++            if f.name in INPUT_TYPES and getattr(self, f.name) is not None
++        }
++        out.update(self.extra)
++        return out
++
++
++@dataclass
++class PlanningOutput:
++    """What the planners published, as the messages they published.
++
++    Each field holds the newest message received on its topic so far, from this tick or an
++    earlier one: a planner slower than the simulation does not publish every tick, and its last
++    output is what a controller would track. ``updated`` names the fields received this tick, and
++    ``received_at`` the sim time each was last received at.
++    """
++
++    stamp: Time
++    path: Optional[Any] = None
++    path_with_lane_id: Optional[Any] = None
++    trajectory: Optional[Any] = None
++    candidate_trajectories: Optional[Any] = None
++    scored_candidate_trajectories: Optional[Any] = None
++    planning_factors: Optional[Any] = None
++    diagnostics: Optional[Any] = None
++    extra: dict[str, Any] = field(default_factory=dict)
++    updated_fields: frozenset[str] = frozenset()
++    received_at: dict[str, float] = field(default_factory=dict)
++
++    def updated(self, name: str) -> bool:
++        """Whether ``name`` (a field or an extra output) was received during this tick."""
++        return name in self.updated_fields
++
++    def get(self, name: str) -> Optional[Any]:
++        return self.extra.get(name) if name in self.extra else getattr(self, name, None)
++
++    def age(self, name: str) -> Optional[float]:
++        """Sim seconds since ``name`` was last received, or None if it never was."""
++        if name not in self.received_at:
++            return None
++        return to_seconds(self.stamp) - self.received_at[name]
++
++
++def to_seconds(stamp: Time) -> float:
++    return stamp.sec + stamp.nanosec * 1e-9
++
++
++def to_time(seconds: float) -> Time:
++    sec = int(seconds // 1)
++    nanosec = int(round((seconds - sec) * 1e9))
++    if nanosec >= 1_000_000_000:
++        sec, nanosec = sec + 1, nanosec - 1_000_000_000
++    return Time(sec=sec, nanosec=nanosec)
+diff --git a/testing/autoware_testing/autoware_testing/planning/scenario_test.py b/testing/autoware_testing/autoware_testing/planning/scenario_test.py
+new file mode 100644
+index 0000000..ea2c7c9
+--- /dev/null
++++ b/testing/autoware_testing/autoware_testing/planning/scenario_test.py
+@@ -0,0 +1,311 @@
++# Copyright 2026 The Autoware Foundation
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++r"""Run one planning scenario test: the scenario framework's own runner, in its own environment.
++
++The scenario framework (``autoware-carla-scenario``) and the scenario package
++(``autoware-eval-scenarios``) live in a pipx-managed virtual environment created on the ROS
++Python with ``--system-site-packages``, so ``rclpy``, the message packages and this package
++stay importable there. This module finds that environment, runs
++``python -m autoware_carla_scenario.examples.run`` in it with the planner pipeline as the
++ego's driver policy, and reads back the scenario's result JSON and the planner's per-tick
++record. It is what ``add_planning_scenario_test()`` (CMake) and the ``planning_scenario``
++pytest fixture call.
++
++Command line (``ament_add_test`` runs it, see ``cmake/add_planning_scenario_test.cmake``)::
++
++    python3 -m autoware_testing.planning.scenario_test --name stop_sign \\
++        --policy stop_line_pipeline:driver --pythonpath <dir> \\
++        --output-dir <dir> --junit <file.xml> -- scenario=planning/stop_sign map=...
++"""
++
++from __future__ import annotations
++
++import argparse
++from dataclasses import dataclass
++from dataclasses import field
++import json
++import os
++from pathlib import Path
++import shutil
++import subprocess
++import sys
++import time
++from typing import Any
++from typing import Optional
++from typing import Sequence
++from xml.sax.saxutils import escape
++
++#: The pipx venv name: ``pipx install autoware-carla-scenario``.
++VENV_NAME = "autoware-carla-scenario"
++#: Overrides every scenario test passes; ``+planning_test=default`` ships in autoware-eval-scenarios.
++DEFAULT_OVERRIDES = ("+planning_test=default",)
++
++
++class ScenarioEnvironmentMissing(RuntimeError):
++    """The scenario environment (the pipx venv) is not installed."""
++
++
++def find_scenario_python() -> Path:
++    """Find the Python of the scenario environment.
++
++    ``AUTOWARE_PLANNING_SCENARIO_PYTHON`` names it directly; otherwise the pipx venv
++    ``autoware-carla-scenario`` under ``$PIPX_HOME`` (pipx's default ``~/.local/share/pipx``
++    and the system ``/opt/pipx`` are tried as well).
++    """
++    explicit = os.environ.get("AUTOWARE_PLANNING_SCENARIO_PYTHON")
++    if explicit:
++        path = Path(explicit)
++        if not path.exists():
++            raise ScenarioEnvironmentMissing(
++                f"AUTOWARE_PLANNING_SCENARIO_PYTHON={path} does not exist"
++            )
++        return path
++    homes = [os.environ.get("PIPX_HOME"), "~/.local/share/pipx", "~/.local/pipx", "/opt/pipx"]
++    tried = []
++    for home in homes:
++        if not home:
++            continue
++        python = Path(home).expanduser() / "venvs" / VENV_NAME / "bin" / "python"
++        tried.append(str(python))
++        if python.exists():
++            return python
++    raise ScenarioEnvironmentMissing(
++        "no scenario environment; install it with "
++        "`pipx install --system-site-packages autoware-carla-scenario` and "
++        "`pipx inject autoware-carla-scenario autoware-eval-scenarios` (tried: "
++        + ", ".join(tried)
++        + ")"
++    )
++
++
++def _site_packages(python: Path) -> str:
++    return subprocess.run(
++        [str(python), "-c", "import sysconfig; print(sysconfig.get_paths()['purelib'])"],
++        check=True,
++        capture_output=True,
++        text=True,
++        env={"PATH": os.environ.get("PATH", "")},
++    ).stdout.strip()
++
++
++def default_domain_id(name: str) -> int:
++    """Pick a ROS domain per test name, so parallel scenario tests do not see each other.
++
++    The planners and their I/O node share one process; the domain only keeps other processes'
++    traffic out. 101..200 stays clear of the default domain and of launch_testing's range.
++    """
++    return 101 + sum(name.encode()) % 100
++
++
++@dataclass
++class ScenarioRun:
++    """What one scenario run left behind."""
++
++    name: str
++    returncode: int
++    output_dir: Path
++    wall_time_s: float
++    command: list[str]
++    #: The scenario's ``*_result.json`` (``passed``, ``message``, ``condition_statuses``, ...).
++    result: Optional[dict[str, Any]] = None
++    #: One record per planner tick (``PLANNING_SCENARIO_LOG``): what updated, spin times, ...
++    planning_records: list[dict[str, Any]] = field(default_factory=list)
++    log_path: Optional[Path] = None
++
++    @property
++    def passed(self) -> bool:
++        return self.returncode == 0 and bool(self.result and self.result.get("passed"))
++
++    @property
++    def message(self) -> str:
++        if self.result is not None:
++            return str(self.result.get("message", ""))
++        return f"the scenario run exited with {self.returncode} and left no result (see {self.log_path})"
++
++    def summary(self) -> dict[str, Any]:
++        """Pass/fail plus the timing a planner test is judged on."""
++        spins: dict[str, list[float]] = {}
++        for record in self.planning_records:
++            for key, value in record.items():
++                if key.startswith("spin_s."):
++                    spins.setdefault(key[len("spin_s.") :], []).append(value)
++        return {
++            "name": self.name,
++            "passed": self.passed,
++            "message": self.message,
++            "sim_time_s": self.result.get("elapsed_seconds") if self.result else None,
++            "wall_time_s": round(self.wall_time_s, 3),
++            "ticks": len(self.planning_records),
++            "spin_s": {
++                group: {
++                    "first": round(v[0], 4),
++                    "max_after_first": round(max(v[1:], default=0.0), 4),
++                    "mean_after_first": round(sum(v[1:]) / max(len(v) - 1, 1), 5),
++                }
++                for group, v in spins.items()
++            },
++        }
++
++
++def run_planning_scenario(
++    name: str,
++    policy: str,
++    overrides: Sequence[str],
++    output_dir: Path,
++    pythonpath: Sequence[str] = (),
++    env: Optional[dict[str, str]] = None,
++    timeout_s: float = 600.0,
++    domain_id: Optional[int] = None,
++    python: Optional[Path] = None,
++) -> ScenarioRun:
++    """Run one scenario with *policy* (``module:factory``) driving the ego.
++
++    *overrides* are Hydra overrides (``scenario=...``, ``map=...``); ``ego.entity``,
++    ``driver.policy`` and ``hydra.run.dir`` are set here, after :data:`DEFAULT_OVERRIDES`.
++    *pythonpath* is where *policy*'s module is.
++    """
++    python = python or find_scenario_python()
++    output_dir = Path(output_dir).resolve()
++    if output_dir.exists():
++        shutil.rmtree(output_dir)
++    output_dir.mkdir(parents=True)
++    run_env = dict(os.environ)
++    # ROS's setup scripts put the ROS site-packages on PYTHONPATH, ahead of the venv's own:
++    # the venv's (the scenario framework's pinned dependencies) has to come first.
++    run_env["PYTHONPATH"] = os.pathsep.join(
++        [_site_packages(python), *map(str, pythonpath)]
++        + [p for p in run_env.get("PYTHONPATH", "").split(os.pathsep) if p]
++    )
++    run_env["PLANNING_SCENARIO_LOG"] = str(output_dir / "planning.jsonl")
++    run_env["ROS_DOMAIN_ID"] = str(domain_id if domain_id is not None else default_domain_id(name))
++    run_env.setdefault("PYTHONUNBUFFERED", "1")
++    run_env.update(env or {})
++    overrides = [*DEFAULT_OVERRIDES, *overrides]
++    if not any(o.startswith("ego.entity=") for o in overrides):
++        overrides.append("ego.entity=carla_driver")
++    command = [
++        str(python),
++        "-m",
++        "autoware_carla_scenario.examples.run",
++        *overrides,
++        f"driver.policy={policy}",
++        f"hydra.run.dir={output_dir}",
++    ]
++    log_path = output_dir / "scenario.log"
++    start = time.monotonic()
++    with open(log_path, "w", encoding="utf-8") as log:
++        try:
++            returncode = subprocess.run(
++                command,
++                env=run_env,
++                stdout=log,
++                stderr=subprocess.STDOUT,
++                timeout=timeout_s,
++                check=False,
++            ).returncode
++        except subprocess.TimeoutExpired:
++            log.write(f"\n[scenario_test] killed after {timeout_s} s\n")
++            returncode = -1
++    run = ScenarioRun(
++        name=name,
++        returncode=returncode,
++        output_dir=output_dir,
++        wall_time_s=time.monotonic() - start,
++        command=command,
++        log_path=log_path,
++    )
++    results = sorted(output_dir.glob("*_result.json"))
++    if results:
++        run.result = json.loads(results[0].read_text(encoding="utf-8"))
++    records = output_dir / "planning.jsonl"
++    if records.exists():
++        run.planning_records = [
++            json.loads(line) for line in records.read_text().splitlines() if line
++        ]
++    return run
++
++
++def write_junit(path: Path, run: Optional[ScenarioRun], name: str, skipped: str = "") -> None:
++    """One ``<testcase>`` per scenario, the format ``ament_add_test``'s RESULT_FILE expects."""
++    path.parent.mkdir(parents=True, exist_ok=True)
++    seconds = f"{run.wall_time_s:.3f}" if run else "0"
++    failures = int(bool(run) and not run.passed)
++    body = ""
++    if skipped:
++        body = f'<skipped message="{escape(skipped, {chr(34): "&quot;"})}"/>'
++    elif run is not None and not run.passed:
++        tail = ""
++        if run.log_path and run.log_path.exists():
++            tail = "\n".join(run.log_path.read_text(errors="replace").splitlines()[-60:])
++        body = (
++            f'<failure message="{escape(run.message, {chr(34): "&quot;"})}">'
++            f"{escape(tail)}</failure>"
++        )
++    if run is not None:
++        body += f"<system-out>{escape(json.dumps(run.summary(), indent=2))}</system-out>"
++    path.write_text(
++        '<?xml version="1.0" encoding="UTF-8"?>\n'
++        f'<testsuite name="planning_scenario" tests="1" failures="{failures}" errors="0" '
++        f'skipped="{int(bool(skipped))}" time="{seconds}">'
++        f'<testcase classname="planning_scenario" name="{escape(name)}" time="{seconds}">'
++        f"{body}</testcase></testsuite>\n",
++        encoding="utf-8",
++    )
++
++
++def main(argv: Optional[Sequence[str]] = None) -> int:
++    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
++    parser.add_argument("--name", required=True)
++    parser.add_argument("--policy", required=True, help="module:factory building the driver")
++    parser.add_argument("--pythonpath", action="append", default=[])
++    parser.add_argument("--output-dir", type=Path, required=True)
++    parser.add_argument("--junit", type=Path)
++    parser.add_argument("--timeout", type=float, default=600.0)
++    parser.add_argument("--env", action="append", default=[], metavar="KEY=VALUE")
++    parser.add_argument("overrides", nargs="*", help="Hydra overrides for the scenario run")
++    args = parser.parse_args(argv)
++    try:
++        python = find_scenario_python()
++    except ScenarioEnvironmentMissing as missing:
++        # Skipped, not failed, unless the environment is required: a workspace without the
++        # scenario environment still builds and runs its other tests.
++        print(f"[scenario_test] {missing}", file=sys.stderr)
++        if os.environ.get("AUTOWARE_PLANNING_SCENARIO_REQUIRED", "0") == "1":
++            return 1
++        if args.junit:
++            write_junit(args.junit, None, args.name, skipped=str(missing))
++        return 0
++    env = dict(item.split("=", 1) for item in args.env)
++    run = run_planning_scenario(
++        args.name,
++        args.policy,
++        args.overrides,
++        args.output_dir,
++        pythonpath=args.pythonpath,
++        env=env,
++        timeout_s=args.timeout,
++        python=python,
++    )
++    if args.junit:
++        write_junit(args.junit, run, args.name)
++    summary = run.summary()
++    (args.output_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
++    print(json.dumps(summary, indent=2))
++    print(f"[scenario_test] {'PASSED' if run.passed else 'FAILED'}: {run.message}")
++    print(f"[scenario_test] output: {args.output_dir}")
++    return 0 if run.passed else 1
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/testing/autoware_testing/cmake/add_planning_scenario_test.cmake b/testing/autoware_testing/cmake/add_planning_scenario_test.cmake
+new file mode 100644
+index 0000000..65821fd
+--- /dev/null
++++ b/testing/autoware_testing/cmake/add_planning_scenario_test.cmake
+@@ -0,0 +1,73 @@
++# Copyright 2026 The Autoware Foundation
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++# Add a closed-loop planning scenario test.
++#
++# The planners named by POLICY (a Python ``module:factory`` returning a
++# ``autoware_testing.planning.carla_scenario.PlanningScenarioDriver``) drive the
++# ego of SCENARIO in the scenario framework's own runner (autoware_carla_scenario,
++# simulator backend from the scenario config), inside the pipx-managed scenario
++# environment. The test is skipped when that environment is not installed, and
++# fails when it is required (AUTOWARE_PLANNING_SCENARIO_REQUIRED=1) but missing.
++#
++# add_planning_scenario_test(<name>
++#   POLICY <module:factory>
++#   SCENARIO <scenario config, e.g. planning/stop_sign>
++#   [MAP <map config, e.g. eval_nishishinjuku>]
++#   [PYTHONPATH <dir> ...]         where POLICY's module is (default: test/planning_scenario)
++#   [ARGS <hydra override> ...]    further overrides
++#   [ENV <KEY=VALUE> ...]          environment of the scenario run
++#   [TIMEOUT <seconds>])           default 600
++#
++# The run's output (result JSON, per-tick planner record, log, summary.json) is
++# in ${CMAKE_BINARY_DIR}/planning_scenario/<name>.
++function(add_planning_scenario_test name)
++  cmake_parse_arguments(PARSE_ARGV 1 pst "" "POLICY;SCENARIO;MAP;TIMEOUT" "PYTHONPATH;ARGS;ENV")
++  if(NOT pst_POLICY OR NOT pst_SCENARIO)
++    message(FATAL_ERROR "add_planning_scenario_test(${name}): POLICY and SCENARIO are required")
++  endif()
++  if(NOT pst_TIMEOUT)
++    set(pst_TIMEOUT 600)
++  endif()
++  if(NOT pst_PYTHONPATH)
++    set(pst_PYTHONPATH "${CMAKE_CURRENT_SOURCE_DIR}/test/planning_scenario")
++  endif()
++
++  set(output_dir "${CMAKE_BINARY_DIR}/planning_scenario/${name}")
++  set(result_file "${AMENT_TEST_RESULTS_DIR}/${PROJECT_NAME}/${name}.xunit.xml")
++  set(cmd "${Python3_EXECUTABLE}" -m autoware_testing.planning.scenario_test
++    --name "${name}" --policy "${pst_POLICY}"
++    --output-dir "${output_dir}" --junit "${result_file}"
++    --timeout "${pst_TIMEOUT}")
++  foreach(dir IN LISTS pst_PYTHONPATH)
++    list(APPEND cmd --pythonpath "${dir}")
++  endforeach()
++  foreach(item IN LISTS pst_ENV)
++    list(APPEND cmd --env "${item}")
++  endforeach()
++  list(APPEND cmd -- "scenario=${pst_SCENARIO}")
++  if(pst_MAP)
++    list(APPEND cmd "map=${pst_MAP}")
++  endif()
++  list(APPEND cmd ${pst_ARGS})
++
++  # ament's run_test.py adds 60 s to its own kill timeout; the runner stops the scenario first.
++  math(EXPR ctest_timeout "${pst_TIMEOUT} + 60")
++  ament_add_test(${name}
++    COMMAND ${cmd}
++    RESULT_FILE "${result_file}"
++    TIMEOUT ${ctest_timeout}
++  )
++  set_tests_properties(${name} PROPERTIES LABELS "planning_scenario")
++endfunction()
+diff --git a/testing/autoware_testing/design/autoware_testing-design.md b/testing/autoware_testing/design/autoware_testing-design.md
+index e50f7c8..638f758 100644
+--- a/testing/autoware_testing/design/autoware_testing-design.md
++++ b/testing/autoware_testing/design/autoware_testing-design.md
+@@ -7,6 +7,7 @@ This is the design document for the `autoware_testing` package.
+ The package aims to provide a unified way to add standard testing functionality to the package, currently supporting:
+ 
+ - Smoke testing (`add_smoke_test`): launch a node with default configuration and ensure that it starts up and does not crash.
++- Planning scenario testing (`add_planning_scenario_test`, `autoware_testing.planning`): step planner components tick by tick from Python and drive a simulated ego with them in closed-loop scenarios. See [planning_scenario_testing-design.md](planning_scenario_testing-design.md).
+ 
+ ## Design
+ 
+diff --git a/testing/autoware_testing/design/planning_scenario_testing-design.md b/testing/autoware_testing/design/planning_scenario_testing-design.md
+new file mode 100644
+index 0000000..3476ff8
+--- /dev/null
++++ b/testing/autoware_testing/design/planning_scenario_testing-design.md
+@@ -0,0 +1,224 @@
++# Planning scenario testing
++
++`autoware_testing.planning` runs Autoware planners, as the stock composable nodes they are,
++inside a scenario test's Python process, and steps them one tick at a time against a
++simulated world. A closed-loop scenario test then drives the ego with the planners' own
++trajectory and judges the run with the scenario framework's evaluators.
++
++## Purpose / Use cases
++
++- Closed-loop scenario tests for a planner (or a chain of planners) in the planner's own
++  package, registered with one CMake call and run by `colcon test`.
++- Open-loop tick-by-tick tests from pytest: build the inputs, `tick()`, check the outputs.
++- Deterministic runs: no background thread spins a planner, time is simulated, and a tick
++  returns only after every planner has handled the inputs of that tick.
++
++## Design
++
++```text
++ scenario process (the pipx scenario environment, ROS Python + --system-site-packages)
++ ┌──────────────────────────────────────────────────────────────────────────────────────┐
++ │ autoware_carla_scenario runner (Hydra config, mini-carla / CARLA, evaluators)        │
++ │   └─ carla_driver ego, transport=direct                                              │
++ │        └─ driver.policy = <pkg>/test/planning_scenario/<pipeline>.py:driver          │
++ │             PlanningScenarioDriver (autoware_testing.planning.carla_scenario)        │
++ │               ground truth ─► PlanningInput ─► PlannerAdapter.tick() ─► PlanningOutput│
++ │                                                  │                     │             │
++ │               timed poses (rig frame) ◄──────────┼─────── trajectory ◄─┘             │
++ │                                                  ▼                                   │
++ │   _planning_native (pybind11)                                                        │
++ │     rclcpp default Context ─ ComponentManager (factories only, no services)          │
++ │     SingleThreadedExecutor per planner group ─ spin_all() only when tick() asks      │
++ │     IoNode: GenericPublisher / GenericSubscription (CDR bytes from rclpy.serialization)│
++ └──────────────────────────────────────────────────────────────────────────────────────┘
++```
++
++Everything is stock ROS 2: `rclcpp_components::ComponentManager` builds the nodes from their
++`rclcpp_components` registrations (`get_component_resources` + `create_component_factory`,
++the same calls its `LoadNode` service makes) and `rclcpp::executors::SingleThreadedExecutor`
++runs them. There is no custom container, executor, scheduler, service or message.
++
++### One tick
++
++`PlannerAdapter.tick(inputs)`:
++
++1. publishes `/clock` (`rosgraph_msgs/Clock`) with `inputs.stamp`; every planner runs with
++   `use_sim_time:=true`, and the components are built with `use_clock_thread(false)`, so
++   their timers see the new time on the next spin;
++2. publishes every non-`None` input, then waits until every reliable subscriber acknowledged
++   it (`wait_for_all_acked`): when `spin_all` runs, the inputs are in the planners' queues;
++3. `spin_all` on each executor in `execution_order` (a planner group per executor, so a
++   downstream planner sees what its upstream published in the same tick);
++4. spins the I/O executor and returns the latest message of every output, with which of
++   them were updated in this tick (`PlanningOutput.updated()`, `age()`).
++
++Nothing runs between ticks: `test_no_tick_no_work` checks that a planner whose timer is due
++publishes nothing until the next `tick()`.
++
++### Messages between Python and C++
++
++Inputs and outputs cross the boundary as CDR bytes: `rclpy.serialization.serialize_message`
++on the Python side and `rclcpp::GenericPublisher` / `GenericSubscription` on the C++ side. A
++new message type needs no binding.
++
++### Ground truth
++
++`autoware_testing.planning.ground_truth` turns simulator state into what Autoware's
++upstream stack would publish:
++
++| Input                | Type                                              | From                                                         |
++| -------------------- | ------------------------------------------------- | ------------------------------------------------------------ |
++| `/clock`             | `rosgraph_msgs/Clock`                             | the tick's sim time                                          |
++| `odometry`           | `nav_msgs/Odometry` (`map`→`base_link`)           | the ego pose (rear axle), velocity in `base_link`            |
++| `acceleration`       | `geometry_msgs/AccelWithCovarianceStamped`        | the ego's acceleration                                       |
++| `predicted_objects`  | `autoware_perception_msgs/PredictedObjects`       | every other actor; constant-velocity path, uuid5 of actor id |
++| `vector_map`         | `autoware_map_msgs/LaneletMapBin`                 | Autoware's own `map_loader` component, from the scenario map |
++| `map_projector_info` | `autoware_map_msgs/MapProjectorInfo`              | `LOCAL` (map = Lanelet2 `local_x`/`local_y`)                 |
++| `route`              | `autoware_planning_msgs/LaneletRoute`             | the scenario's route, map-matched onto the Lanelet2 map      |
++| `traffic_signals`    | `autoware_perception_msgs/TrafficLightGroupArray` | empty (not yet mapped, see limits)                           |
++
++The map frame is the Lanelet2 map's local frame. The scenario framework's own local frame is
++the OpenDRIVE frame; `map = local + (MapManager.mgrs_offset, MapManager.z_offset)`.
++
++### Following the plan
++
++The planned `Trajectory` (from the point nearest the ego on, since a planner's trajectory
++starts `backward_path_length` behind it) becomes poses at the times its speeds reach them,
++resampled at 0.1 s; at the first stop point it ends and holds the pose. The scenario
++framework's trajectory follower tracks it (`driver.control.longitudinal_controller:
++time_indexed`).
++
++## PoC findings
++
++Each one has a test in `test/test_planning_native.py` or was found by the closed-loop run.
++
++| #   | Finding                                                                                                                                                                                                        | Consequence                                                                                       |
++| --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
++| 1   | `ComponentManager`'s public `get_component_resources` + `create_component_factory` build components without its services.                                                                                      | The stock manager, no services, no container process.                                             |
++| 2   | `tf2_ros::TransformListener` (behavior_velocity_planner) uses the global default context.                                                                                                                      | The binding initialises the default context; one adapter per process at a time.                   |
++| 3   | A timer on sim time with `use_clock_thread(false)` fires on the next spin after `/clock` passes it; the first tick fires every overdue timer.                                                                  | A 10 Hz planner at a 20 Hz tick runs every other tick.                                            |
++| 4   | An RMW (generic) publisher reaches a polled `take()` subscriber even when the planner has intra-process comms on.                                                                                              | Test inputs work for every planner.                                                               |
++| 5   | Planner → planner over intra-process comms into a polled reader (`InterProcessPollingSubscriber`) delivers nothing.                                                                                            | Such planners load with `use_intra_process_comms=False` (`test_planner_to_polled_planner`).       |
++| 6   | pipx's shims start Python with `-E` (ignoring `PYTHONPATH`), and ROS's setup scripts put the ROS site-packages ahead of a venv's.                                                                              | The runner starts `<venv>/bin/python -m ...` with the venv's site-packages first on `PYTHONPATH`. |
++| 7   | simple-lanelet2 (the scenario framework's Lanelet2 wheel) and ROS's `liblanelet2_core.so` load side by side in one process.                                                                                    | The planners and the scenario's Lanelet2 queries share the process.                               |
++| 8   | The driver contract carries timed poses only; the framework's default `pid` follower re-derives speeds and stalls on a 0.25 m/s engage profile. `time_indexed` follows the poses' timing.                      | `+planning_test=default` selects `time_indexed`; see "Proposed framework extension".              |
++| 9   | On mini-carla, the MKZ in first gear does not pull away at the default `throttle_deadband` of 0.3.                                                                                                             | `+planning_test=default` uses 0.4.                                                                |
++| 10  | A plugin built from a newer source tree than the binaries it loads into (stop_line 1.10.0 into a 1.9.0 behavior_velocity_planner) breaks loading of a later component in the same process (velocity_smoother). | Build a planner chain from one source tree (as AWF CI does).                                      |
++
++## Per-planner I/O
++
++| Planner (component)                                                | Inputs                                                                                                                                                                                     | Outputs                             | Trigger                     |
++| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------- | --------------------------- |
++| `autoware::map_loader::Lanelet2MapLoaderNode`                      | `/map/map_projector_info` (transient local)                                                                                                                                                | `/map/vector_map` (transient local) | callback                    |
++| `autoware::path_generator::PathGenerator`                          | polled: `~/input/route`, `~/input/vector_map`, `~/input/odometry`                                                                                                                          | `~/output/path` (`PathWithLaneId`)  | 10 Hz timer (`planning_hz`) |
++| `autoware::behavior_velocity_planner::BehaviorVelocityPlannerNode` | callback: `~/input/path_with_lane_id`; polled: accel, dynamic objects, no-ground pointcloud, odometry, traffic signals, occupancy grid, vector map, external velocity limit; TF (listener) | `~/output/path` (`Path`)            | callback on the path        |
++| `autoware::planning_topic_converter::PathToTrajectory`             | `input_topic`                                                                                                                                                                              | `output_topic` (`Trajectory`)       | callback                    |
++| `autoware::velocity_smoother::VelocitySmootherNode`                | callback: `~/input/trajectory`; `/localization/kinematic_state`, acceleration, external velocity limit, operation mode state                                                               | `/planning/trajectory`              | callback on the trajectory  |
++
++## Inputs / Outputs / API
++
++### Tick by tick (pytest)
++
++```python
++from autoware_testing.planning import ComponentConfig, PlannerAdapter, PlannerConfig
++
++config = PlannerConfig(
++    components=[ComponentConfig(package="autoware_path_generator",
++                                plugin="autoware::path_generator::PathGenerator",
++                                name="path_generator", executor="path_generator",
++                                parameter_files=[...], remappings={...},
++                                use_intra_process_comms=False)],
++    execution_order=["path_generator"],
++    inputs={"odometry": TopicSpec("/localization/kinematic_state", INPUT_TYPES["odometry"]), ...},
++    outputs={"path_with_lane_id": TopicSpec(...)},
++)
++with PlannerAdapter(config) as planner:
++    out = planner.tick(planner.make_input(0.05, odometry=..., route=..., vector_map=...))
++    assert out.updated("path_with_lane_id")
++```
++
++`pytest_plugins = ["autoware_testing.planning.fixtures"]` adds the `planner_adapter` and
++`planning_scenario` fixtures.
++
++### Closed loop (CMake)
++
++`package.xml`:
++
++```xml
++<test_depend>autoware_testing</test_depend>
++<test_depend>pipx</test_depend>
++```
++
++`CMakeLists.txt`, in `if(BUILD_TESTING)`:
++
++```cmake
++add_planning_scenario_test(planning_scenario_stop_sign
++  POLICY stop_line_pipeline:driver      # test/planning_scenario/stop_line_pipeline.py
++  SCENARIO planning/stop_sign           # from autoware-eval-scenarios
++  MAP eval_nishishinjuku
++  TIMEOUT 300
++)
++```
++
++The pipeline module builds a `PlanningScenarioDriver` from a `PlannerConfig` factory, which
++is given the scenario's Lanelet2 map path (see
++`autoware_behavior_velocity_stop_line_module/test/planning_scenario/stop_line_pipeline.py`).
++The test writes a JUnit result (`<name>.xunit.xml`) and, in
++`build/<pkg>/planning_scenario/<name>/`, the scenario's result JSON, a per-tick planner
++record (`planning.jsonl`: what updated, spin time per planner, the plan's speeds) and a
++`summary.json`.
++
++It is skipped when the scenario environment is not installed;
++`AUTOWARE_PLANNING_SCENARIO_REQUIRED=1` makes that a failure (for CI).
++
++### The scenario environment
++
++```bash
++# pipx comes from rosdep (`<test_depend>pipx</test_depend>`)
++pipx install --python "$(command -v python3)" --system-site-packages \
++  autoware-carla-scenario==<pinned> --pip-args "-c constraints.txt"
++pipx inject autoware-carla-scenario autoware-eval-scenarios==<pinned>
++```
++
++`--system-site-packages` on the ROS Python keeps `rclpy`, the message packages and
++`autoware_testing` importable. `AUTOWARE_PLANNING_SCENARIO_PYTHON` points at another
++environment's Python.
++
++## Timing (stop-sign scenario, mini-carla, 20 Hz ticks)
++
++| Planner group             | First tick | Mean after | Max after |
++| ------------------------- | ---------- | ---------- | --------- |
++| map_loader                | 0.63 s     | 0.2 ms     | 1.9 ms    |
++| path_generator            | 0.36 s     | 3.8 ms     | 15 ms     |
++| behavior_velocity_planner | 0.63 s     | 0.6 ms     | 2.2 ms    |
++| velocity_smoother         | 4 ms       | 1.5 ms     | 9 ms      |
++
++13 s of simulated time in 27 s of wall time (261 ticks), the scenario framework's own
++start-up included.
++
++## Assumptions / Known limits
++
++- One `PlannerAdapter` per process at a time (the default rclcpp context, finding 2).
++- Traffic lights are sent empty: mapping CARLA's traffic lights onto Lanelet2 traffic-light
++  regulatory elements is not done yet.
++- No TF is published; a planner that looks up `map`→`base_link` through TF needs it added.
++- Vehicle info is `autoware_test_utils`'s test vehicle, not the scenario's vehicle.
++- The route's segments carry the preferred lanelet only (no lane-change neighbours).
++
++## Proposed framework extension
++
++A planner already decides its speeds. Passing the trajectory's `longitudinal_velocity_mps`
++through the in-process driver path into `TrajectoryFollower.step(plan_velocities_mps=...)`
++(already there for the ROS 2 path and the MPC chain) would let the framework's default `pid`
++follower track it, instead of re-deriving the speeds from timed poses (finding 8).
++
++## Splitting into pull requests
++
++1. `autoware_core`: `autoware_testing` — the native binding, `PlannerAdapter`, interfaces,
++   `test_planning_native.py` (no scenario dependency).
++2. `autoware_core`: `autoware_testing` — ground truth, `PlanningScenarioDriver`, the runner,
++   fixtures, `add_planning_scenario_test()`.
++3. `autoware-eval-scenarios` on PyPI (scenario package, maps, `+planning_test=default`).
++4. `autoware_core`: the stop_line closed-loop test, then one per planner.
++5. `autoware_universe`: planner tests through the same CMake function.
++6. `autoware_carla_scenario`: plan speeds through the driver path (extension above).
+diff --git a/testing/autoware_testing/package.xml b/testing/autoware_testing/package.xml
+index 4e4f6f8..a18157f 100644
+--- a/testing/autoware_testing/package.xml
++++ b/testing/autoware_testing/package.xml
+@@ -13,15 +13,36 @@
+ 
+   <buildtool_depend>ament_cmake_auto</buildtool_depend>
+   <buildtool_depend>ament_cmake_lint_cmake</buildtool_depend>
++  <buildtool_depend>ament_cmake_python</buildtool_depend>
+   <buildtool_depend>autoware_cmake</buildtool_depend>
++  <buildtool_depend>pybind11_vendor</buildtool_depend>
+ 
+   <buildtool_export_depend>ros_testing</buildtool_export_depend>
+ 
++  <!-- planning scenario tests: the native extension and the messages of PlanningInput / PlanningOutput -->
++  <depend>rclcpp</depend>
++  <depend>rclcpp_components</depend>
++  <exec_depend>autoware_internal_planning_msgs</exec_depend>
++  <exec_depend>autoware_map_msgs</exec_depend>
++  <exec_depend>autoware_perception_msgs</exec_depend>
++  <exec_depend>autoware_planning_msgs</exec_depend>
++  <exec_depend>builtin_interfaces</exec_depend>
++  <exec_depend>diagnostic_msgs</exec_depend>
++  <exec_depend>geometry_msgs</exec_depend>
++  <exec_depend>nav_msgs</exec_depend>
++  <exec_depend>python3-yaml</exec_depend>
++  <exec_depend>rclpy</exec_depend>
++  <exec_depend>rosgraph_msgs</exec_depend>
++  <exec_depend>rosidl_runtime_py</exec_depend>
++  <exec_depend>unique_identifier_msgs</exec_depend>
++
+   <test_depend>ament_cmake_core</test_depend>
++  <test_depend>ament_cmake_pytest</test_depend>
+   <test_depend>ament_copyright</test_depend>
+   <test_depend>ament_flake8</test_depend>
+   <test_depend>ament_pep257</test_depend>
+   <test_depend>ros_testing</test_depend>
++  <test_depend>std_msgs</test_depend>
+ 
+   <export>
+     <build_type>ament_cmake</build_type>
+diff --git a/testing/autoware_testing/src/python_bindings.cpp b/testing/autoware_testing/src/python_bindings.cpp
+new file mode 100644
+index 0000000..235c3e7
+--- /dev/null
++++ b/testing/autoware_testing/src/python_bindings.cpp
+@@ -0,0 +1,415 @@
++// Copyright 2026 The Autoware Foundation
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//     http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++// Minimal Python bindings for planning scenario tests.
++//
++// Exposes only what a scenario test needs to drive Autoware composable nodes
++// from Python, in the test's own process, on the test's own thread:
++//
++// - Context:        rclcpp's default context (not rclpy's)
++// - Executor:       rclcpp::executors::SingleThreadedExecutor, spun only on call
++// - ComponentLoader: rclcpp_components::ComponentManager's public loading API
++//                    (get_component_resources + create_component_factory)
++// - IoNode:         an rclcpp::Node whose publishers / subscriptions carry
++//                    CDR-serialized messages (rclcpp::GenericPublisher /
++//                    GenericSubscription), so no per-type binding is needed:
++//                    Python serializes with rclpy.serialization.
++//
++// Nothing here spins in the background, and nothing replaces an rclcpp class.
++
++#include <rclcpp/rclcpp.hpp>
++#include <rclcpp/serialized_message.hpp>
++#include <rclcpp_components/component_manager.hpp>
++#include <rclcpp_components/node_factory.hpp>
++#include <rclcpp_components/node_instance_wrapper.hpp>
++
++#include <pybind11/pybind11.h>
++#include <pybind11/stl.h>
++
++#include <chrono>
++#include <cstring>
++#include <map>
++#include <memory>
++#include <optional>
++#include <string>
++#include <utility>
++#include <vector>
++
++namespace py = pybind11;
++
++namespace autoware::testing::planning
++{
++
++namespace
++{
++std::chrono::nanoseconds to_ns(const double seconds)
++{
++  return std::chrono::nanoseconds(static_cast<int64_t>(seconds * 1e9));
++}
++
++rclcpp::QoS make_qos(const size_t depth, const bool reliable, const bool transient_local)
++{
++  rclcpp::QoS qos{rclcpp::KeepLast(depth)};
++  reliable ? qos.reliable() : qos.best_effort();
++  transient_local ? qos.transient_local() : qos.durability_volatile();
++  return qos;
++}
++}  // namespace
++
++class Context
++{
++public:
++  // The process's default context, not one of its own: components reach for it on their own
++  // (tf2_ros::TransformListener's spin thread builds an executor on it, for one), so it must be
++  // the one they are loaded into. One test session at a time per process; it may be
++  // initialized again once shut down.
++  Context(const std::vector<std::string> & args, const std::optional<size_t> domain_id)
++  : context_(rclcpp::contexts::get_global_default_context())
++  {
++    if (context_->is_valid()) {
++      throw std::runtime_error("the default rclcpp context is already initialized");
++    }
++    std::vector<const char *> argv;
++    argv.reserve(args.size());
++    for (const auto & arg : args) {
++      argv.push_back(arg.c_str());
++    }
++    rclcpp::InitOptions options;
++    options.auto_initialize_logging(true);
++    if (domain_id) {
++      options.set_domain_id(*domain_id);
++    }
++    context_->init(static_cast<int>(argv.size()), argv.data(), options);
++  }
++
++  ~Context() { shutdown(); }
++
++  void shutdown()
++  {
++    if (context_ && context_->is_valid()) {
++      context_->shutdown("autoware_testing: planning scenario test finished");
++    }
++  }
++
++  bool ok() const { return context_ && context_->is_valid(); }
++  std::shared_ptr<rclcpp::Context> get() const { return context_; }
++
++private:
++  std::shared_ptr<rclcpp::Context> context_;
++};
++
++class Executor
++{
++public:
++  explicit Executor(const Context & context)
++  {
++    rclcpp::ExecutorOptions options;
++    options.context = context.get();
++    executor_ = std::make_shared<rclcpp::executors::SingleThreadedExecutor>(options);
++  }
++
++  void add_node(const rclcpp::node_interfaces::NodeBaseInterface::SharedPtr & node)
++  {
++    executor_->add_node(node, true);
++  }
++
++  void remove_node(const rclcpp::node_interfaces::NodeBaseInterface::SharedPtr & node)
++  {
++    executor_->remove_node(node, true);
++  }
++
++  /// rclcpp::Executor::spin_some: the work ready now, once.
++  void spin_some(const double max_duration_s)
++  {
++    py::gil_scoped_release release;
++    executor_->spin_some(to_ns(max_duration_s));
++  }
++
++  /// rclcpp::Executor::spin_all: the work ready now and whatever it makes ready, until none is
++  /// left or max_duration_s has passed (a running callback is never interrupted).
++  void spin_all(const double max_duration_s)
++  {
++    py::gil_scoped_release release;
++    executor_->spin_all(to_ns(max_duration_s));
++  }
++
++  std::shared_ptr<rclcpp::Executor> get() const { return executor_; }
++
++private:
++  std::shared_ptr<rclcpp::executors::SingleThreadedExecutor> executor_;
++};
++
++/// A composable node loaded through rclcpp_components.
++struct LoadedComponent
++{
++  std::string fully_qualified_name;
++  rclcpp_components::NodeInstanceWrapper wrapper;
++  std::shared_ptr<Executor> executor;
++};
++
++class ComponentLoader
++{
++public:
++  explicit ComponentLoader(const Context & context, const std::string & name)
++  {
++    // The manager's own services are created but never spun: components are loaded through its
++    // public API, which keeps the class loaders alive for as long as the manager lives.
++    manager_ = std::make_shared<rclcpp_components::ComponentManager>(
++      std::weak_ptr<rclcpp::Executor>(), name,
++      rclcpp::NodeOptions()
++        .context(context.get())
++        .start_parameter_services(false)
++        .start_parameter_event_publisher(false)
++        .use_global_arguments(false));
++  }
++
++  ~ComponentLoader() { unload_all(); }
++
++  /// Load `plugin` from `package` and add it to `executor`.
++  ///
++  /// `arguments` are ROS command line arguments as a launch file would pass them
++  /// (`-r from:=to`, `--params-file f`, `-p name:=value`); `--ros-args` is prepended.
++  std::string load(
++    const std::shared_ptr<Executor> & executor, const std::string & package,
++    const std::string & plugin, const std::string & node_name, const std::string & node_namespace,
++    const std::vector<std::string> & arguments, const bool use_intra_process_comms)
++  {
++    const auto resources = manager_->get_component_resources(package);
++    for (const auto & resource : resources) {
++      if (resource.first != plugin) {
++        continue;
++      }
++      const auto factory = manager_->create_component_factory(resource);
++      if (!factory) {
++        throw std::runtime_error("cannot create a factory for " + plugin);
++      }
++      std::vector<std::string> args{"--ros-args", "-r", "__node:=" + node_name};
++      if (!node_namespace.empty()) {
++        args.insert(args.end(), {"-r", "__ns:=" + node_namespace});
++      }
++      args.insert(args.end(), arguments.begin(), arguments.end());
++
++      const auto options = rclcpp::NodeOptions()
++                             .context(manager_->get_node_base_interface()->get_context())
++                             .use_global_arguments(false)
++                             .use_intra_process_comms(use_intra_process_comms)
++                             // The /clock subscription runs in the node's default callback group,
++                             // on the executor the test spins, instead of a thread of its own.
++                             .use_clock_thread(false)
++                             .arguments(args);
++
++      LoadedComponent component{"", factory->create_node_instance(options), executor};
++      const auto node = component.wrapper.get_node_base_interface();
++      component.fully_qualified_name = node->get_fully_qualified_name();
++      executor->add_node(node);
++      components_.push_back(std::move(component));
++      return components_.back().fully_qualified_name;
++    }
++    std::string known;
++    for (const auto & resource : resources) {
++      known += " " + resource.first;
++    }
++    throw std::runtime_error(
++      "no component " + plugin + " in package " + package + " (it registers:" + known + ")");
++  }
++
++  void unload_all()
++  {
++    // Last loaded first, as a container tears down.
++    while (!components_.empty()) {
++      auto & component = components_.back();
++      component.executor->remove_node(component.wrapper.get_node_base_interface());
++      components_.pop_back();
++    }
++  }
++
++  std::vector<std::string> loaded() const
++  {
++    std::vector<std::string> names;
++    for (const auto & component : components_) {
++      names.push_back(component.fully_qualified_name);
++    }
++    return names;
++  }
++
++private:
++  std::shared_ptr<rclcpp_components::ComponentManager> manager_;
++  std::vector<LoadedComponent> components_;
++};
++
++/// The test's side of the planner's topics: CDR in, CDR out.
++class IoNode
++{
++public:
++  IoNode(const Context & context, const std::string & name, const bool use_intra_process_comms)
++  {
++    node_ = std::make_shared<rclcpp::Node>(
++      name, rclcpp::NodeOptions()
++              .context(context.get())
++              .use_global_arguments(false)
++              .start_parameter_services(false)
++              .start_parameter_event_publisher(false)
++              .use_intra_process_comms(use_intra_process_comms)
++              .use_clock_thread(false));
++  }
++
++  rclcpp::node_interfaces::NodeBaseInterface::SharedPtr node_base() const
++  {
++    return node_->get_node_base_interface();
++  }
++
++  void add_publisher(
++    const std::string & topic, const std::string & type, const size_t depth, const bool reliable,
++    const bool transient_local)
++  {
++    publishers_[topic] =
++      node_->create_generic_publisher(topic, type, make_qos(depth, reliable, transient_local));
++  }
++
++  void publish(const std::string & topic, const py::bytes & data)
++  {
++    const auto view = std::string_view(data);
++    rclcpp::SerializedMessage message(view.size());
++    auto & raw = message.get_rcl_serialized_message();
++    std::memcpy(raw.buffer, view.data(), view.size());
++    raw.buffer_length = view.size();
++    publisher(topic)->publish(message);
++  }
++
++  /// PublisherBase::wait_for_all_acked: every matched reliable reader has the samples.
++  bool wait_for_all_acked(const std::string & topic, const double timeout_s)
++  {
++    py::gil_scoped_release release;
++    return publisher(topic)->wait_for_all_acked(to_ns(timeout_s));
++  }
++
++  size_t subscription_count(const std::string & topic)
++  {
++    return publisher(topic)->get_subscription_count();
++  }
++
++  void add_subscription(
++    const std::string & topic, const std::string & type, const size_t depth, const bool reliable,
++    const bool transient_local)
++  {
++    auto & slot = received_[topic];
++    subscriptions_[topic] = node_->create_generic_subscription(
++      topic, type, make_qos(depth, reliable, transient_local),
++      [&slot](std::shared_ptr<const rclcpp::SerializedMessage> message) {
++        const auto & raw = message->get_rcl_serialized_message();
++        slot.emplace_back(reinterpret_cast<const char *>(raw.buffer), raw.buffer_length);
++      });
++  }
++
++  size_t publisher_count(const std::string & topic)
++  {
++    const auto it = subscriptions_.find(topic);
++    if (it == subscriptions_.end()) {
++      throw std::runtime_error("no subscription on " + topic);
++    }
++    return it->second->get_publisher_count();
++  }
++
++  /// The messages received on `topic` since the last take, oldest first.
++  std::vector<py::bytes> take(const std::string & topic)
++  {
++    auto & slot = received_.at(topic);
++    std::vector<py::bytes> out;
++    out.reserve(slot.size());
++    for (const auto & message : slot) {
++      out.emplace_back(message);
++    }
++    slot.clear();
++    return out;
++  }
++
++  /// Every topic of the graph with its types, as `ros2 topic list -t` lists it.
++  std::map<std::string, std::vector<std::string>> topic_names_and_types() const
++  {
++    return node_->get_topic_names_and_types();
++  }
++
++private:
++  std::shared_ptr<rclcpp::GenericPublisher> publisher(const std::string & topic)
++  {
++    const auto it = publishers_.find(topic);
++    if (it == publishers_.end()) {
++      throw std::runtime_error("no publisher on " + topic);
++    }
++    return it->second;
++  }
++
++  std::shared_ptr<rclcpp::Node> node_;
++  std::map<std::string, std::shared_ptr<rclcpp::GenericPublisher>> publishers_;
++  std::map<std::string, std::shared_ptr<rclcpp::GenericSubscription>> subscriptions_;
++  std::map<std::string, std::vector<std::string>> received_;
++};
++
++}  // namespace autoware::testing::planning
++
++PYBIND11_MODULE(_planning_native, m)
++{
++  using autoware::testing::planning::ComponentLoader;
++  using autoware::testing::planning::Context;
++  using autoware::testing::planning::Executor;
++  using autoware::testing::planning::IoNode;
++
++  m.doc() = "rclcpp executors and composable nodes, driven from a planning scenario test";
++
++  // NodeBaseInterface is passed between the classes below, never used from Python.
++  py::class_<
++    rclcpp::node_interfaces::NodeBaseInterface,
++    std::shared_ptr<rclcpp::node_interfaces::NodeBaseInterface>>(m, "NodeBase");
++
++  py::class_<Context, std::shared_ptr<Context>>(m, "Context")
++    .def(
++      py::init<const std::vector<std::string> &, std::optional<size_t>>(), py::arg("args"),
++      py::arg("domain_id") = py::none())
++    .def("shutdown", &Context::shutdown)
++    .def("ok", &Context::ok);
++
++  py::class_<Executor, std::shared_ptr<Executor>>(m, "SingleThreadedExecutor")
++    .def(py::init<const Context &>(), py::arg("context"))
++    .def("add_node", &Executor::add_node)
++    .def("remove_node", &Executor::remove_node)
++    .def("spin_some", &Executor::spin_some, py::arg("max_duration_s"))
++    .def("spin_all", &Executor::spin_all, py::arg("max_duration_s"));
++
++  py::class_<ComponentLoader, std::shared_ptr<ComponentLoader>>(m, "ComponentLoader")
++    .def(py::init<const Context &, const std::string &>(), py::arg("context"), py::arg("name"))
++    .def(
++      "load", &ComponentLoader::load, py::arg("executor"), py::arg("package"), py::arg("plugin"),
++      py::arg("node_name"), py::arg("node_namespace"), py::arg("arguments"),
++      py::arg("use_intra_process_comms"))
++    .def("unload_all", &ComponentLoader::unload_all)
++    .def("loaded", &ComponentLoader::loaded);
++
++  py::class_<IoNode, std::shared_ptr<IoNode>>(m, "IoNode")
++    .def(
++      py::init<const Context &, const std::string &, bool>(), py::arg("context"), py::arg("name"),
++      py::arg("use_intra_process_comms"))
++    .def("node_base", &IoNode::node_base)
++    .def(
++      "add_publisher", &IoNode::add_publisher, py::arg("topic"), py::arg("type"), py::arg("depth"),
++      py::arg("reliable"), py::arg("transient_local"))
++    .def("publish", &IoNode::publish, py::arg("topic"), py::arg("data"))
++    .def("wait_for_all_acked", &IoNode::wait_for_all_acked, py::arg("topic"), py::arg("timeout_s"))
++    .def("subscription_count", &IoNode::subscription_count, py::arg("topic"))
++    .def(
++      "add_subscription", &IoNode::add_subscription, py::arg("topic"), py::arg("type"),
++      py::arg("depth"), py::arg("reliable"), py::arg("transient_local"))
++    .def("publisher_count", &IoNode::publisher_count, py::arg("topic"))
++    .def("take", &IoNode::take, py::arg("topic"))
++    .def("topic_names_and_types", &IoNode::topic_names_and_types);
++}
+diff --git a/testing/autoware_testing/test/planning_io_test_component.cpp b/testing/autoware_testing/test/planning_io_test_component.cpp
+new file mode 100644
+index 0000000..e2ff00f
+--- /dev/null
++++ b/testing/autoware_testing/test/planning_io_test_component.cpp
+@@ -0,0 +1,73 @@
++// Copyright 2026 The Autoware Foundation
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//     http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++// A composable node shaped like an Autoware planner, for the bindings' own tests:
++// - a callback subscription that republishes at once (event driven, like a downstream planner),
++// - a subscription in a callback group no executor spins, read with take() from a ROS-time
++//   timer (Autoware's InterProcessPollingSubscriber pattern, like path_generator).
++
++#include <rclcpp/rclcpp.hpp>
++#include <rclcpp_components/register_node_macro.hpp>
++
++#include <std_msgs/msg/float64.hpp>
++#include <std_msgs/msg/float64_multi_array.hpp>
++
++#include <limits>
++#include <memory>
++
++namespace autoware::testing::planning::test
++{
++class Doubler : public rclcpp::Node
++{
++public:
++  explicit Doubler(const rclcpp::NodeOptions & options) : Node("doubler", options)
++  {
++    using std_msgs::msg::Float64;
++    echo_pub_ = create_publisher<Float64>("~/output/echo", 1);
++    timer_pub_ = create_publisher<std_msgs::msg::Float64MultiArray>("~/output/timer", 1);
++    callback_sub_ =
++      create_subscription<Float64>("~/input/value", 1, [this](Float64::ConstSharedPtr msg) {
++        Float64 out;
++        out.data = 2.0 * msg->data;
++        echo_pub_->publish(out);
++      });
++    rclcpp::SubscriptionOptions polling;
++    polling.callback_group =
++      create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive, false);
++    polled_sub_ =
++      create_subscription<Float64>("~/input/polled", 1, [](Float64::ConstSharedPtr) {}, polling);
++    const double rate = declare_parameter<double>("rate_hz", 10.0);
++    timer_ = rclcpp::create_timer(this, get_clock(), rclcpp::Rate(rate).period(), [this]() {
++      Float64 polled;
++      rclcpp::MessageInfo info;
++      if (polled_sub_->take(polled, info)) {
++        last_polled_ = polled.data;
++      }
++      std_msgs::msg::Float64MultiArray out;
++      out.data = {get_clock()->now().seconds(), 2.0 * last_polled_};
++      timer_pub_->publish(out);
++    });
++  }
++
++private:
++  double last_polled_{std::numeric_limits<double>::quiet_NaN()};
++  rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr echo_pub_;
++  rclcpp::Publisher<std_msgs::msg::Float64MultiArray>::SharedPtr timer_pub_;
++  rclcpp::Subscription<std_msgs::msg::Float64>::SharedPtr callback_sub_;
++  rclcpp::Subscription<std_msgs::msg::Float64>::SharedPtr polled_sub_;
++  rclcpp::TimerBase::SharedPtr timer_;
++};
++}  // namespace autoware::testing::planning::test
++
++RCLCPP_COMPONENTS_REGISTER_NODE(autoware::testing::planning::test::Doubler)
+diff --git a/testing/autoware_testing/test/test_planning_ground_truth.py b/testing/autoware_testing/test/test_planning_ground_truth.py
+new file mode 100644
+index 0000000..84bb353
+--- /dev/null
++++ b/testing/autoware_testing/test/test_planning_ground_truth.py
+@@ -0,0 +1,126 @@
++# Copyright 2026 The Autoware Foundation
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++"""The ground truth -> Autoware message conversions (no ROS graph needed)."""
++
++import math
++
++from autoware_perception_msgs.msg import ObjectClassification
++from autoware_planning_msgs.msg import Trajectory
++from autoware_planning_msgs.msg import TrajectoryPoint
++from autoware_testing.planning import ground_truth as gt
++from builtin_interfaces.msg import Time
++import pytest
++
++STAMP = Time(sec=12, nanosec=500_000_000)
++
++
++def _trajectory(xs, vs):
++    traj = Trajectory()
++    for x, v in zip(xs, vs):
++        p = TrajectoryPoint(longitudinal_velocity_mps=float(v))
++        p.pose = gt.make_pose(float(x), 0.0, 0.0, (0.0, 0.0, 0.0, 1.0))
++        traj.points.append(p)
++    return traj
++
++
++@pytest.mark.parametrize("yaw", [0.0, 0.7, -2.5, math.pi - 1e-6])
++def test_yaw_round_trip(yaw):
++    assert gt.yaw_from_quaternion(gt.quaternion_from_yaw(yaw)) == pytest.approx(yaw)
++
++
++def test_object_uuid_is_stable_and_distinct():
++    assert list(gt.object_uuid("42").uuid) == list(gt.object_uuid("42").uuid)
++    assert list(gt.object_uuid("42").uuid) != list(gt.object_uuid("43").uuid)
++
++
++@pytest.mark.parametrize(
++    "type_id,label",
++    [
++        ("walker.pedestrian.0001", ObjectClassification.PEDESTRIAN),
++        ("vehicle.lincoln.mkz", ObjectClassification.CAR),
++        ("vehicle.carlamotors.firetruck", ObjectClassification.TRUCK),
++        ("vehicle.mitsubishi.fusorosa_bus", ObjectClassification.BUS),
++        ("vehicle.yamaha.yzf", ObjectClassification.MOTORCYCLE),
++        ("vehicle.gazelle.omafiets", ObjectClassification.BICYCLE),
++        ("static.prop.cone", ObjectClassification.UNKNOWN),
++    ],
++)
++def test_classify(type_id, label):
++    assert gt.classify(type_id) == label
++
++
++def test_predicted_objects_constant_velocity():
++    actor = gt.ActorState(
++        "7",
++        "vehicle.lincoln.mkz",
++        x=10.0,
++        y=5.0,
++        z=0.5,
++        yaw=math.pi / 2,
++        length=4.8,
++        width=2.0,
++        height=1.5,
++        vx=0.0,
++        vy=3.0,
++    )
++    msg = gt.predicted_objects(STAMP, [actor], horizon_s=2.0, time_step_s=0.5)
++    assert msg.header.frame_id == "map" and msg.header.stamp == STAMP
++    (obj,) = msg.objects
++    assert obj.existence_probability == 1.0
++    assert (obj.shape.dimensions.x, obj.shape.dimensions.y) == (4.8, 2.0)
++    # Heading north at 3 m/s: forward in the object frame.
++    twist = obj.kinematics.initial_twist_with_covariance.twist.linear
++    assert (twist.x, twist.y) == pytest.approx((3.0, 0.0), abs=1e-9)
++    (path,) = obj.kinematics.predicted_paths
++    assert len(path.path) == 5
++    assert path.path[-1].position.y == pytest.approx(5.0 + 3.0 * 2.0)
++    assert path.path[-1].position.x == pytest.approx(10.0)
++
++
++def test_lanelet_route_segments():
++    pose = gt.make_pose(0, 0, 0, (0, 0, 0, 1))
++    route = gt.lanelet_route(STAMP, pose, pose, [1, 2, 3], neighbors=[[11], [], [1, 3]])
++    assert [s.preferred_primitive.id for s in route.segments] == [1, 2, 3]
++    assert [[p.id for p in s.primitives] for s in route.segments] == [[1, 11], [2], [3, 1]]
++    assert list(route.uuid.uuid) == list(gt.lanelet_route(STAMP, pose, pose, [1]).uuid.uuid)
++
++
++def test_trajectory_to_timed_poses_constant_speed():
++    poses = gt.trajectory_to_timed_poses(
++        _trajectory(range(11), [2.0] * 11), start_time=3.0, dwell_s=0.0
++    )
++    assert poses[0].t == pytest.approx(3.0)
++    assert poses[-1].t == pytest.approx(3.0 + 10 / 2.0)
++    assert all(b.t - a.t == pytest.approx(0.1) for a, b in zip(poses, poses[1:]))
++    assert poses[10].x == pytest.approx(2.0)
++
++
++def test_trajectory_to_timed_poses_stops_and_dwells():
++    # Moving at 1 m/s, stop at x=4: nothing past the stop, then hold it.
++    poses = gt.trajectory_to_timed_poses(
++        _trajectory(range(8), [1, 1, 1, 1, 0, 1, 1, 1]), start_time=0.0, dwell_s=1.0
++    )
++    assert max(p.x for p in poses) == pytest.approx(4.0)
++    stop_time = next(p.t for p in poses if p.x == pytest.approx(4.0))
++    held = [p for p in poses if p.t > stop_time]
++    assert len(held) == 10 and all(p.x == pytest.approx(4.0) for p in held)
++
++
++def test_trajectory_to_timed_poses_starts_at_the_ego():
++    # The trajectory starts 5 m behind the ego (backward_path_length).
++    poses = gt.trajectory_to_timed_poses(
++        _trajectory(range(-5, 6), [1.0] * 11), start_time=0.0, dwell_s=0.0, ego_xy=(0.2, 0.0)
++    )
++    assert poses[0].x == pytest.approx(0.0)
++    assert poses[-1].t == pytest.approx(5.0)
+diff --git a/testing/autoware_testing/test/test_planning_native.py b/testing/autoware_testing/test/test_planning_native.py
+new file mode 100644
+index 0000000..fd9f958
+--- /dev/null
++++ b/testing/autoware_testing/test/test_planning_native.py
+@@ -0,0 +1,141 @@
++# Copyright 2026 The Autoware Foundation
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++"""The bindings against a tiny component shaped like a planner (test/planning_io_test_component.cpp).
++
++Each test checks one property the planning scenario tests rely on: components load through
++rclcpp_components into an executor only the test spins, ROS time follows the /clock the test
++publishes, and inputs reach both a callback subscription and a polled one within the tick.
++"""
++
++import math
++
++from autoware_testing.planning import ComponentConfig
++from autoware_testing.planning import PlannerAdapter
++from autoware_testing.planning import PlannerConfig
++from autoware_testing.planning import TopicSpec
++import pytest
++from std_msgs.msg import Float64
++from std_msgs.msg import Float64MultiArray
++
++PACKAGE = "autoware_testing"
++PLUGIN = "autoware::testing::planning::test::Doubler"
++
++
++def make_config(use_intra_process_comms: bool, rate_hz: float = 10.0) -> PlannerConfig:
++    return PlannerConfig(
++        components=[
++            ComponentConfig(
++                package=PACKAGE,
++                plugin=PLUGIN,
++                name="doubler",
++                executor="doubler",
++                parameters={"rate_hz": rate_hz},
++                remappings={
++                    "~/input/value": "/test/value",
++                    "~/input/polled": "/test/polled",
++                    "~/output/echo": "/test/echo",
++                    "~/output/timer": "/test/timer",
++                },
++                use_intra_process_comms=use_intra_process_comms,
++            )
++        ],
++        execution_order=["doubler"],
++        extra_inputs={
++            "value": TopicSpec("/test/value", Float64),
++            "polled": TopicSpec("/test/polled", Float64),
++        },
++        extra_outputs={
++            "echo": TopicSpec("/test/echo", Float64),
++            "timer": TopicSpec("/test/timer", Float64MultiArray),
++        },
++    )
++
++
++@pytest.mark.parametrize("use_intra_process_comms", [True, False])
++def test_callback_subscription_answers_within_the_tick(use_intra_process_comms):
++    with PlannerAdapter(make_config(use_intra_process_comms)) as planner:
++        for i in range(5):
++            output = planner.tick(planner.make_input(0.05 * i, value=Float64(data=float(i))))
++            assert output.updated("echo"), f"no echo at tick {i}"
++            assert output.extra["echo"].data == 2.0 * i
++
++
++def test_timer_runs_on_the_published_sim_time():
++    # 20 Hz simulation, 10 Hz planner: a fresh output every other tick, stamped with sim time.
++    with PlannerAdapter(make_config(use_intra_process_comms=False)) as planner:
++        updates = []
++        for i in range(1, 21):
++            t = 100.0 + 0.05 * i
++            output = planner.tick(planner.make_input(t, polled=Float64(data=float(i))))
++            if output.updated("timer"):
++                stamp, doubled = output.extra["timer"].data
++                assert stamp == pytest.approx(t)
++                # The polled input of this very tick was taken by the timer of this tick.
++                assert doubled == 2.0 * i
++                updates.append(i)
++        # The first tick jumps the clock from 0 to 100 s: the overdue timer fires at once.
++        assert updates == [1, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20], updates
++
++
++def chained_config(downstream_intra_process: bool) -> PlannerConfig:
++    """Feed upstream's callback output into downstream's polled input, planner to planner."""
++    remap = {"~/input/value": "/test/value", "~/output/echo": "/test/chain"}
++    return PlannerConfig(
++        components=[
++            ComponentConfig(PACKAGE, PLUGIN, "upstream", "upstream", remappings=remap),
++            ComponentConfig(
++                PACKAGE,
++                PLUGIN,
++                "downstream",
++                "downstream",
++                remappings={"~/input/polled": "/test/chain", "~/output/timer": "/test/timer"},
++                use_intra_process_comms=downstream_intra_process,
++            ),
++        ],
++        execution_order=["upstream", "downstream"],
++        extra_inputs={"value": TopicSpec("/test/value", Float64)},
++        extra_outputs={"timer": TopicSpec("/test/timer", Float64MultiArray)},
++    )
++
++
++@pytest.mark.parametrize("downstream_intra_process", [True, False])
++def test_planner_to_polled_planner(downstream_intra_process):
++    # Between two planners, an intra-process publisher sends over the RMW only to readers that are
++    # not intra-process. take() reads only the RMW, so a polled reader in a node with
++    # intra-process comms never sees a planner of the same process. The test's own publishers
++    # are generic (RMW) ones and reach it either way. Hence: a planner that reads its inputs with
++    # InterProcessPollingSubscriber is loaded with use_intra_process_comms=False.
++    with PlannerAdapter(chained_config(downstream_intra_process)) as planner:
++        seen = []
++        for i in range(1, 11):
++            output = planner.tick(planner.make_input(0.05 * i, value=Float64(data=float(i))))
++            if output.updated("timer"):
++                seen.append(output.extra["timer"].data[1])
++        assert seen
++        if downstream_intra_process:
++            assert all(math.isnan(v) for v in seen), seen
++        else:
++            # upstream doubles i, downstream doubles that, in the same tick.
++            assert seen[-1] == 4.0 * 10, seen
++
++
++def test_no_tick_no_work():
++    # Nothing spins between ticks: a sim-time timer does not fire without a tick.
++    with PlannerAdapter(make_config(use_intra_process_comms=False)) as planner:
++        planner.tick(planner.make_input(1.0))
++        output = planner.tick(planner.make_input(1.0))
++        assert not output.updated("timer")
++        output = planner.tick(planner.make_input(1.1))
++        assert output.updated("timer")
+-- 
+2.43.0
+

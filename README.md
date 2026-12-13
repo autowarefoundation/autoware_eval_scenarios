@@ -16,6 +16,7 @@ evaluators do the rest. It plugs in through the framework's scenario-plugin entr
 | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
 | `map=eval_nishishinjuku`       | The nishishinjuku map (Lanelet2 + OpenDRIVE), shipped in the package                                                              |
 | `scenario=planning/stop_sign`  | Stop at a stop line (lanelet 285), then pull away: passes when the ego stops at the line and reaches 0.83 m/s afterwards in 20 s |
+| `scenario=planning/stop_sign_sweep` | `stop_sign` over a grid, initial speed (0, 15 km/h) x start (25, 15 m before the line): run with `--multirun 'scenario=planning/stop_sign_sweep*'`, one case per combination, in one process |
 | `+planning_test=default`       | What a planner test runs on: mini-carla, the ego as a `carla_driver` with an in-process (`direct`) policy, no cameras, the `time_indexed` follower |
 
 The map files are those of autoware_carla_scenario's `data/` (the OpenDRIVE one generated with

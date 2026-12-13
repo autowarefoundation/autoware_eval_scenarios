@@ -1,0 +1,57 @@
+From 13f8f73d89bc9e493e2ecb080f0b43ed18ff042a Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 07:45:23 +0000
+Subject: [PATCH 3/3] fix(autoware_testing): read the scenario's Lanelet2 map
+ from MapManager
+
+A --multirun batch runs its cases without a Hydra job config, so reading
+map.lanelet2_path from the run's saved config failed every batch case.
+Read MapManager.lanelet2_path (autoware_carla_scenario#3503) first: the
+file the scenario's process loaded, for a single run and every batch
+case on whichever map. An older framework still falls back to the Hydra
+run's config.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_017krcQ7LNYaVwnJcGipwBhy
+Signed-off-by: Claude <noreply@anthropic.com>
+---
+ .../autoware_testing/planning/carla_scenario.py   | 15 ++++++++++++---
+ 1 file changed, 12 insertions(+), 3 deletions(-)
+
+diff --git a/testing/autoware_testing/autoware_testing/planning/carla_scenario.py b/testing/autoware_testing/autoware_testing/planning/carla_scenario.py
+index 45ccc52..25d4a6f 100644
+--- a/testing/autoware_testing/autoware_testing/planning/carla_scenario.py
++++ b/testing/autoware_testing/autoware_testing/planning/carla_scenario.py
+@@ -83,17 +83,26 @@ class ScenarioDriverConfig:
+ def scenario_lanelet2_map() -> str:
+     """Return the Lanelet2 map the running scenario loaded.
+ 
+-    ``PLANNING_SCENARIO_LANELET2_MAP`` wins; otherwise the scenario's own ``map.lanelet2_path``
+-    from the Hydra config of the run (the driver runs in the scenario process).
++    ``PLANNING_SCENARIO_LANELET2_MAP`` wins. Otherwise the file the scenario's MapManager
++    loaded (the driver runs in the scenario's process), which is right for a single run and
++    for every case of a ``--multirun`` batch, on whichever map. A framework older than
++    ``MapManager.lanelet2_path`` falls back to ``map.lanelet2_path`` of the Hydra run's
++    config, which a batch case does not have.
+     """
+     path = os.environ.get("PLANNING_SCENARIO_LANELET2_MAP")
+     if path:
+         return path
++    from autoware_carla_scenario.coordinate.map_manager import MapManager
++
++    manager = MapManager.get_instance()
++    if hasattr(type(manager), "lanelet2_path"):
++        return str(manager.lanelet2_path)
+     from hydra.core.hydra_config import HydraConfig
+ 
+     if not HydraConfig.initialized():
+         raise RuntimeError(
+-            "no Hydra run to read map.lanelet2_path from; " "set PLANNING_SCENARIO_LANELET2_MAP"
++            "this autoware-carla-scenario has no MapManager.lanelet2_path and the scenario is "
++            "not a Hydra run (a --multirun batch case); set PLANNING_SCENARIO_LANELET2_MAP"
+         )
+     from omegaconf import OmegaConf
+ 
+-- 
+2.43.0
+

@@ -1,0 +1,379 @@
+From b0e32acfb44e8493d143abb4fcec49aba2236170 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 17:59:38 +0000
+Subject: [PATCH] feat(autoware_testing): read a --multirun batch's results in
+ scenario_test
+
+A batch writes batch_results.json into hydra.sweep.dir instead of one
+*_result.json, so the wrapper reported 'left no result' and failed a sweep
+whose cases all passed. Give a batch its own empty directory under the
+output directory, read its cases, pass when every case passes, and write
+one JUnit testcase per case.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_017krcQ7LNYaVwnJcGipwBhy
+Signed-off-by: Claude <noreply@anthropic.com>
+---
+ testing/autoware_testing/CMakeLists.txt       |   4 +
+ .../planning/scenario_test.py                 | 118 ++++++++++++---
+ .../test/test_planning_scenario_test.py       | 143 ++++++++++++++++++
+ 3 files changed, 241 insertions(+), 24 deletions(-)
+ create mode 100644 testing/autoware_testing/test/test_planning_scenario_test.py
+
+diff --git a/testing/autoware_testing/CMakeLists.txt b/testing/autoware_testing/CMakeLists.txt
+index 8776a25..f8d48ac 100644
+--- a/testing/autoware_testing/CMakeLists.txt
++++ b/testing/autoware_testing/CMakeLists.txt
+@@ -48,6 +48,10 @@ if(BUILD_TESTING)
+     TIMEOUT 60
+     APPEND_ENV PYTHONPATH=${CMAKE_INSTALL_PREFIX}/${PYTHON_INSTALL_DIR}
+   )
++  ament_add_pytest_test(test_planning_scenario_test test/test_planning_scenario_test.py
++    TIMEOUT 60
++    APPEND_ENV PYTHONPATH=${CMAKE_INSTALL_PREFIX}/${PYTHON_INSTALL_DIR}
++  )
+ endif()
+ 
+ autoware_ament_auto_package(
+diff --git a/testing/autoware_testing/autoware_testing/planning/scenario_test.py b/testing/autoware_testing/autoware_testing/planning/scenario_test.py
+index ea2c7c9..386d4bb 100644
+--- a/testing/autoware_testing/autoware_testing/planning/scenario_test.py
++++ b/testing/autoware_testing/autoware_testing/planning/scenario_test.py
+@@ -19,7 +19,8 @@ Python with ``--system-site-packages``, so ``rclpy``, the message packages and t
+ stay importable there. This module finds that environment, runs
+ ``python -m autoware_carla_scenario.examples.run`` in it with the planner pipeline as the
+ ego's driver policy, and reads back the scenario's result JSON and the planner's per-tick
+-record. It is what ``add_planning_scenario_test()`` (CMake) and the ``planning_scenario``
++record. With ``--multirun`` among the overrides the run is a batch, one case per sweep point:
++its ``batch_results.json`` is read instead, and the test passes when every case does. It is what ``add_planning_scenario_test()`` (CMake) and the ``planning_scenario``
+ pytest fixture call.
+ 
+ Command line (``ament_add_test`` runs it, see ``cmake/add_planning_scenario_test.cmake``)::
+@@ -50,6 +51,13 @@ from xml.sax.saxutils import escape
+ VENV_NAME = "autoware-carla-scenario"
+ #: Overrides every scenario test passes; ``+planning_test=default`` ships in autoware-eval-scenarios.
+ DEFAULT_OVERRIDES = ("+planning_test=default",)
++#: Where a batch (``--multirun``) writes under the output directory: it has to start empty.
++BATCH_SUBDIR = "batch"
++
++
++def is_multirun(overrides: Sequence[str]) -> bool:
++    """Whether *overrides* ask for a batch, as Hydra reads them (``--multirun`` or ``-m``)."""
++    return any(o in ("--multirun", "-m") for o in overrides)
+ 
+ 
+ class ScenarioEnvironmentMissing(RuntimeError):
+@@ -122,6 +130,8 @@ class ScenarioRun:
+     #: One record per planner tick (``PLANNING_SCENARIO_LOG``): what updated, spin times, ...
+     planning_records: list[dict[str, Any]] = field(default_factory=list)
+     log_path: Optional[Path] = None
++    #: A batch's cases, its ``batch_results.json`` entries; ``None`` for a single run.
++    cases: Optional[list[dict[str, Any]]] = None
+ 
+     @property
+     def passed(self) -> bool:
+@@ -140,7 +150,7 @@ class ScenarioRun:
+             for key, value in record.items():
+                 if key.startswith("spin_s."):
+                     spins.setdefault(key[len("spin_s.") :], []).append(value)
+-        return {
++        summary: dict[str, Any] = {
+             "name": self.name,
+             "passed": self.passed,
+             "message": self.message,
+@@ -156,6 +166,33 @@ class ScenarioRun:
+                 for group, v in spins.items()
+             },
+         }
++        if self.cases is not None:
++            summary["cases"] = [
++                {
++                    "case": case_label(case),
++                    "passed": bool(case.get("passed")),
++                    "message": str(case.get("message", "")),
++                    "sim_time_s": case.get("elapsed_seconds"),
++                }
++                for case in self.cases
++            ]
++        return summary
++
++
++def case_label(case: dict[str, Any]) -> str:
++    """A batch case by its sweep point: ``ego.spawn_s=29,ego.initial_speed_kmh=0``."""
++    return ",".join(map(str, case.get("overrides") or [])) or str(case.get("scenario", "?"))
++
++
++def batch_result(cases: list[dict[str, Any]]) -> dict[str, Any]:
++    """The result of a batch as one: passed when it has cases and every one passed."""
++    failed = [case for case in cases if not case.get("passed")]
++    message = f"{len(cases) - len(failed)}/{len(cases)} cases passed"
++    if failed:
++        message += "; failed: " + "; ".join(
++            f"[{case_label(case)}] {case.get('message', '')}" for case in failed
++        )
++    return {"passed": bool(cases) and not failed, "message": message, "elapsed_seconds": None}
+ 
+ 
+ def run_planning_scenario(
+@@ -194,13 +231,14 @@ def run_planning_scenario(
+     overrides = [*DEFAULT_OVERRIDES, *overrides]
+     if not any(o.startswith("ego.entity=") for o in overrides):
+         overrides.append("ego.entity=carla_driver")
++    batch_dir = output_dir / BATCH_SUBDIR if is_multirun(overrides) else None
+     command = [
+         str(python),
+         "-m",
+         "autoware_carla_scenario.examples.run",
+         *overrides,
+         f"driver.policy={policy}",
+-        f"hydra.run.dir={output_dir}",
++        f"hydra.sweep.dir={batch_dir}" if batch_dir else f"hydra.run.dir={output_dir}",
+     ]
+     log_path = output_dir / "scenario.log"
+     start = time.monotonic()
+@@ -225,9 +263,15 @@ def run_planning_scenario(
+         command=command,
+         log_path=log_path,
+     )
+-    results = sorted(output_dir.glob("*_result.json"))
+-    if results:
+-        run.result = json.loads(results[0].read_text(encoding="utf-8"))
++    if batch_dir is not None:
++        batch_results = batch_dir / "batch_results.json"
++        if batch_results.exists():
++            run.cases = json.loads(batch_results.read_text(encoding="utf-8"))
++            run.result = batch_result(run.cases)
++    else:
++        results = sorted(output_dir.glob("*_result.json"))
++        if results:
++            run.result = json.loads(results[0].read_text(encoding="utf-8"))
+     records = output_dir / "planning.jsonl"
+     if records.exists():
+         run.planning_records = [
+@@ -236,30 +280,56 @@ def run_planning_scenario(
+     return run
+ 
+ 
++def _attr(text: str) -> str:
++    return escape(text, {chr(34): "&quot;"})
++
++
+ def write_junit(path: Path, run: Optional[ScenarioRun], name: str, skipped: str = "") -> None:
+-    """One ``<testcase>`` per scenario, the format ``ament_add_test``'s RESULT_FILE expects."""
++    """The format ``ament_add_test``'s RESULT_FILE expects.
++
++    One ``<testcase>`` per scenario, or per case of a batch (``name[case]``).
++    """
+     path.parent.mkdir(parents=True, exist_ok=True)
+     seconds = f"{run.wall_time_s:.3f}" if run else "0"
+-    failures = int(bool(run) and not run.passed)
+-    body = ""
+-    if skipped:
+-        body = f'<skipped message="{escape(skipped, {chr(34): "&quot;"})}"/>'
+-    elif run is not None and not run.passed:
+-        tail = ""
+-        if run.log_path and run.log_path.exists():
+-            tail = "\n".join(run.log_path.read_text(errors="replace").splitlines()[-60:])
+-        body = (
+-            f'<failure message="{escape(run.message, {chr(34): "&quot;"})}">'
+-            f"{escape(tail)}</failure>"
+-        )
++    tail = ""
++    if run is not None and not run.passed and run.log_path and run.log_path.exists():
++        tail = "\n".join(run.log_path.read_text(errors="replace").splitlines()[-60:])
++    # (name, failure message or None, sim seconds)
++    cases: list[tuple[str, Optional[str], str]] = []
++    if run is not None and run.cases:
++        for case in run.cases:
++            failure = None if case.get("passed") else str(case.get("message", ""))
++            sim = case.get("elapsed_seconds")
++            cases.append((f"{name}[{case_label(case)}]", failure, f"{sim or 0:.3f}"))
++    elif run is not None:
++        cases.append((name, None if run.passed else run.message, seconds))
++    else:
++        cases.append((name, None, "0"))
++    out = ""
+     if run is not None:
+-        body += f"<system-out>{escape(json.dumps(run.summary(), indent=2))}</system-out>"
++        out = f"<system-out>{escape(json.dumps(run.summary(), indent=2))}</system-out>"
++    body = []
++    for i, (case_name, failure, case_seconds) in enumerate(cases):
++        inner = f'<skipped message="{_attr(skipped)}"/>' if skipped else ""
++        if failure is not None:
++            inner = f'<failure message="{_attr(failure)}">{escape(tail)}</failure>'
++        body.append(
++            f'<testcase classname="planning_scenario" name="{escape(case_name)}" '
++            f'time="{case_seconds}">{inner}{out if i == 0 else ""}</testcase>'
++        )
++    # A batch that left no result (or a run that failed outside its cases) fails as a whole.
++    if run is not None and not run.passed and all(failure is None for _, failure, _ in cases):
++        body = [
++            f'<testcase classname="planning_scenario" name="{escape(name)}" time="{seconds}">'
++            f'<failure message="{_attr(run.message)}">{escape(tail)}</failure>{out}</testcase>'
++        ]
++    failures = sum("<failure" in case for case in body)
+     path.write_text(
+         '<?xml version="1.0" encoding="UTF-8"?>\n'
+-        f'<testsuite name="planning_scenario" tests="1" failures="{failures}" errors="0" '
+-        f'skipped="{int(bool(skipped))}" time="{seconds}">'
+-        f'<testcase classname="planning_scenario" name="{escape(name)}" time="{seconds}">'
+-        f"{body}</testcase></testsuite>\n",
++        f'<testsuite name="planning_scenario" tests="{len(body)}" failures="{failures}" '
++        f'errors="0" skipped="{int(bool(skipped))}" time="{seconds}">'
++        + "".join(body)
++        + "</testsuite>\n",
+         encoding="utf-8",
+     )
+ 
+diff --git a/testing/autoware_testing/test/test_planning_scenario_test.py b/testing/autoware_testing/test/test_planning_scenario_test.py
+new file mode 100644
+index 0000000..a74e9f7
+--- /dev/null
++++ b/testing/autoware_testing/test/test_planning_scenario_test.py
+@@ -0,0 +1,143 @@
++# Copyright 2026 The Autoware Foundation
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++"""The scenario test wrapper's reading of a run and of a batch, against a fake runner."""
++
++import json
++from pathlib import Path
++import sys
++import xml.etree.ElementTree as ET
++
++from autoware_testing.planning import scenario_test
++import pytest
++
++# Stands in for `python -m autoware_carla_scenario.examples.run`: writes what the real runner
++# leaves in the directory the run (hydra.run.dir) or the batch (hydra.sweep.dir) is given.
++FAKE_RUNNER = r"""
++import json, sys
++from pathlib import Path
++args = sys.argv[1:]
++cases = json.loads(Path(__file__).with_name("cases.json").read_text())
++dirs = dict(a.split("=", 1) for a in args if a.startswith("hydra."))
++if "--multirun" in args:
++    out = Path(dirs["hydra.sweep.dir"])
++    assert not out.exists() or not any(out.iterdir()), "a batch's directory starts empty"
++    out.mkdir(parents=True, exist_ok=True)
++    (out / "batch_results.json").write_text(json.dumps(cases))
++    sys.exit(0 if all(c["passed"] for c in cases) else 1)
++out = Path(dirs["hydra.run.dir"])
++(out / "Scenario_result.json").write_text(json.dumps(cases[0]))
++sys.exit(0 if cases[0]["passed"] else 1)
++"""
++
++
++def _case(passed, spawn_s):
++    return {
++        "scenario": "planning/stop_sign_sweep#1",
++        "overrides": [f"ego.spawn_s={spawn_s}"],
++        "passed": passed,
++        "message": "stopped" if passed else "did not stop",
++        "elapsed_seconds": 12.5,
++    }
++
++
++@pytest.fixture
++def fake_python(tmp_path):
++    """A 'python' that runs FAKE_RUNNER whatever module it is asked for."""
++    runner = tmp_path / "bin" / "runner.py"
++    runner.parent.mkdir()
++    runner.write_text(FAKE_RUNNER)
++    python = tmp_path / "bin" / "python"
++    python.write_text(
++        "#!/bin/sh\n"
++        f'[ "$1" = -c ] && exec {sys.executable} "$@"\n'  # the wrapper asks for site-packages
++        f'shift 2\nexec {sys.executable} {runner} "$@"\n'  # -m <module> <overrides>
++    )
++    python.chmod(0o755)
++
++    def with_cases(*cases):
++        (runner.parent / "cases.json").write_text(json.dumps(list(cases)))
++        return python
++
++    return with_cases
++
++
++def _run(python, tmp_path, *overrides):
++    return scenario_test.run_planning_scenario(
++        "stop_sign", "pkg:factory", list(overrides), tmp_path / "out", python=python
++    )
++
++
++def _junit(run, tmp_path):
++    path = tmp_path / "result.xml"
++    scenario_test.write_junit(path, run, "stop_sign")
++    suite = ET.parse(path).getroot()
++    return suite, [
++        (case.get("name"), case.find("failure") is not None) for case in suite.iter("testcase")
++    ]
++
++
++def test_is_multirun():
++    assert scenario_test.is_multirun(["--multirun", "scenario=a*"])
++    assert scenario_test.is_multirun(["-m"])
++    assert not scenario_test.is_multirun(["scenario=a", "map=b"])
++
++
++def test_a_single_run_reads_its_result(fake_python, tmp_path):
++    run = _run(fake_python(_case(True, 29)), tmp_path, "scenario=planning/stop_sign")
++    assert run.passed and run.cases is None and run.message == "stopped"
++    assert _junit(run, tmp_path)[1] == [("stop_sign", False)]
++
++
++def test_a_batch_passes_when_every_case_passes(fake_python, tmp_path):
++    python = fake_python(_case(True, 29), _case(True, 39))
++    run = _run(python, tmp_path, "--multirun", "scenario=planning/stop_sign_sweep*")
++    assert run.passed, run.message
++    assert run.message == "2/2 cases passed"
++    assert any(c.startswith("hydra.sweep.dir=") for c in run.command)
++    assert not any(c.startswith("hydra.run.dir=") for c in run.command)
++    assert [c["case"] for c in run.summary()["cases"]] == ["ego.spawn_s=29", "ego.spawn_s=39"]
++    suite, cases = _junit(run, tmp_path)
++    assert suite.get("tests") == "2" and suite.get("failures") == "0"
++    assert cases == [("stop_sign[ego.spawn_s=29]", False), ("stop_sign[ego.spawn_s=39]", False)]
++
++
++def test_a_batch_fails_with_the_cases_that_failed(fake_python, tmp_path):
++    python = fake_python(_case(True, 29), _case(False, 39))
++    run = _run(python, tmp_path, "--multirun", "scenario=planning/stop_sign_sweep*")
++    assert not run.passed
++    assert run.message == "1/2 cases passed; failed: [ego.spawn_s=39] did not stop"
++    suite, cases = _junit(run, tmp_path)
++    assert suite.get("failures") == "1"
++    assert cases == [("stop_sign[ego.spawn_s=29]", False), ("stop_sign[ego.spawn_s=39]", True)]
++
++
++def test_a_batch_without_cases_fails(fake_python, tmp_path):
++    run = _run(fake_python(), tmp_path, "--multirun", "scenario=nothing*")
++    assert not run.passed and run.message == "0/0 cases passed"
++    assert _junit(run, tmp_path)[1] == [("stop_sign", True)]
++
++
++def test_no_result_fails_as_one_case(tmp_path):
++    run = scenario_test.ScenarioRun(
++        name="stop_sign", returncode=1, output_dir=tmp_path, wall_time_s=1.0, command=[]
++    )
++    assert not run.passed and "left no result" in run.message
++    assert _junit(run, tmp_path)[1] == [("stop_sign", True)]
++
++
++def test_skipped(tmp_path):
++    path = Path(tmp_path) / "r.xml"
++    scenario_test.write_junit(path, None, "stop_sign", skipped="no environment")
++    suite = ET.parse(path).getroot()
++    assert suite.get("skipped") == "1" and suite.find("testcase/skipped") is not None
+-- 
+2.43.0
+

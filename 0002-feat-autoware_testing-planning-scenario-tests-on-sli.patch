@@ -1,0 +1,1243 @@
+From 2f3ffc06c4148fceee969e16fcf46c06efe20c0b Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 07:22:24 +0000
+Subject: [PATCH 2/2] feat(autoware_testing): planning scenario tests on slices
+ of a launch file
+
+Cut nodes out of a real launch file and run them as a scenario test's
+planners, with the launch file's own parameters and remappings.
+
+- launch_slice: read a launch file without starting anything (arguments,
+  groups, namespaces, includes, conditions, global_params), resolve each
+  <node> executable to its component (NodeFactoryTemplate<plugin>), cut
+  by node name, rewire around cut-out nodes, load once to read every
+  node's endpoints from the ROS graph, and plan the slice: inputs fed by
+  the ground truth or a default (the rest reported), the output
+  trajectory, and an upstream-first execution order.
+- slice_driver() for the scenario driver; ComponentConfig carries the
+  launch file's parameter arguments and remappings.
+- autoware_core_planning: closed-loop stop-sign tests on two slices of
+  autoware_core_planning.launch.xml (lane_driving, behavior).
+- Tests for reading launch files and planning slices; design document.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_017krcQ7LNYaVwnJcGipwBhy
+Signed-off-by: Claude <noreply@anthropic.com>
+---
+ .../autoware_core_planning/CMakeLists.txt     |  18 +
+ planning/autoware_core_planning/package.xml   |   5 +
+ .../planning_scenario/core_planning_slices.py |  77 +++
+ testing/autoware_testing/CMakeLists.txt       |   4 +
+ .../autoware_testing/planning/__init__.py     |   4 +
+ .../autoware_testing/planning/adapter.py      |  16 +-
+ .../planning/carla_scenario.py                |  16 +
+ .../autoware_testing/planning/launch_slice.py | 641 ++++++++++++++++++
+ .../planning_scenario_testing-design.md       |  84 ++-
+ .../autoware_testing/src/python_bindings.cpp  |  16 +-
+ .../test/launch/slice_test.launch.xml         |  19 +
+ .../test/test_planning_launch_slice.py        | 143 ++++
+ 12 files changed, 1039 insertions(+), 4 deletions(-)
+ create mode 100644 planning/autoware_core_planning/test/planning_scenario/core_planning_slices.py
+ create mode 100644 testing/autoware_testing/autoware_testing/planning/launch_slice.py
+ create mode 100644 testing/autoware_testing/test/launch/slice_test.launch.xml
+ create mode 100644 testing/autoware_testing/test/test_planning_launch_slice.py
+
+diff --git a/planning/autoware_core_planning/CMakeLists.txt b/planning/autoware_core_planning/CMakeLists.txt
+index 015495d..c8ae1df 100644
+--- a/planning/autoware_core_planning/CMakeLists.txt
++++ b/planning/autoware_core_planning/CMakeLists.txt
+@@ -4,6 +4,24 @@ project(autoware_core_planning)
+ find_package(autoware_cmake REQUIRED)
+ autoware_package()
+ 
++if(BUILD_TESTING)
++  # Slices of launch/autoware_core_planning.launch.xml drive the ego of a scenario
++  # (test/planning_scenario/core_planning_slices.py): the launch file's own parameters
++  # and remappings, the mission planner cut out (the route is the scenario's).
++  add_planning_scenario_test(planning_scenario_lane_driving_stop_sign
++    POLICY core_planning_slices:lane_driving
++    SCENARIO planning/stop_sign
++    MAP eval_nishishinjuku
++    TIMEOUT 300
++  )
++  add_planning_scenario_test(planning_scenario_behavior_stop_sign
++    POLICY core_planning_slices:behavior
++    SCENARIO planning/stop_sign
++    MAP eval_nishishinjuku
++    TIMEOUT 300
++  )
++endif()
++
+ autoware_ament_auto_package(
+   INSTALL_TO_SHARE
+   config
+diff --git a/planning/autoware_core_planning/package.xml b/planning/autoware_core_planning/package.xml
+index 8ae12d6..47b2f19 100644
+--- a/planning/autoware_core_planning/package.xml
++++ b/planning/autoware_core_planning/package.xml
+@@ -25,6 +25,11 @@
+ 
+   <test_depend>ament_lint_auto</test_depend>
+   <test_depend>autoware_lint_common</test_depend>
++  <test_depend>autoware_map_loader</test_depend>
++  <test_depend>autoware_test_utils</test_depend>
++  <test_depend>autoware_testing</test_depend>
++  <test_depend>pipx</test_depend>
++  <!-- planning scenario tests: slices of the launch file in closed loop (test/planning_scenario) -->
+ 
+   <export>
+     <build_type>ament_cmake</build_type>
+diff --git a/planning/autoware_core_planning/test/planning_scenario/core_planning_slices.py b/planning/autoware_core_planning/test/planning_scenario/core_planning_slices.py
+new file mode 100644
+index 0000000..442f87e
+--- /dev/null
++++ b/planning/autoware_core_planning/test/planning_scenario/core_planning_slices.py
+@@ -0,0 +1,77 @@
++# Copyright 2026 The Autoware Foundation
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++"""Slices of autoware_core_planning.launch.xml driving the ego of a scenario test.
++
++Every node keeps the launch file's parameters and remappings; only what a slice cuts out
++or rewires differs. The mission planner is always cut out: the scenario's route is the
++ground truth (``/planning/route``).
++
++- ``lane_driving``: everything but the mission planner (path_generator,
++  behavior_velocity_planner, path_to_trajectory_converter, motion_velocity_planner,
++  velocity_smoother).
++- ``behavior``: behavior planning and the velocity smoother; motion_velocity_planner is
++  cut out and the smoother reads the converted behavior path instead.
++"""
++
++import os
++
++from ament_index_python.packages import get_package_share_directory
++from autoware_testing.planning.carla_scenario import PlanningScenarioDriver
++from autoware_testing.planning.carla_scenario import slice_driver
++from autoware_testing.planning.launch_slice import LaunchSlice
++
++PACKAGE = "autoware_core_planning"
++LAUNCH_FILE = "autoware_core_planning.launch.xml"
++MOTION_PLANNING = "/planning/scenario_planning/lane_driving/motion_planning"
++
++
++def _vehicle_info() -> str:
++    # The scenario's vehicle is not described as an Autoware vehicle yet: the test vehicle.
++    return os.path.join(
++        get_package_share_directory("autoware_test_utils"), "config", "test_vehicle_info.param.yaml"
++    )
++
++
++def _slice(**kwargs) -> LaunchSlice:
++    return LaunchSlice(
++        PACKAGE,
++        LAUNCH_FILE,
++        launch_arguments={"vehicle_param_file": _vehicle_info(), "is_simulation": "true"},
++        global_parameter_files=[_vehicle_info()],
++        **kwargs,
++    )
++
++
++def lane_driving() -> PlanningScenarioDriver:
++    """Build the driver of every planner of the launch file but the mission planner."""
++    return slice_driver(_slice(exclude=["mission_planner"]))
++
++
++def behavior() -> PlanningScenarioDriver:
++    """Build the driver of behavior planning and the smoother, motion planning cut out."""
++    return slice_driver(
++        _slice(
++            include=[
++                "path_generator",
++                "behavior_velocity_planner",
++                "path_to_trajectory_converter",
++                "velocity_smoother",
++            ],
++            rewire={
++                "velocity_smoother": {
++                    "~/input/trajectory": f"{MOTION_PLANNING}/path_optimizer/trajectory"
++                }
++            },
++        )
++    )
+diff --git a/testing/autoware_testing/CMakeLists.txt b/testing/autoware_testing/CMakeLists.txt
+index 17e13dc..8776a25 100644
+--- a/testing/autoware_testing/CMakeLists.txt
++++ b/testing/autoware_testing/CMakeLists.txt
+@@ -44,6 +44,10 @@ if(BUILD_TESTING)
+     TIMEOUT 60
+     APPEND_ENV PYTHONPATH=${CMAKE_INSTALL_PREFIX}/${PYTHON_INSTALL_DIR}
+   )
++  ament_add_pytest_test(test_planning_launch_slice test/test_planning_launch_slice.py
++    TIMEOUT 60
++    APPEND_ENV PYTHONPATH=${CMAKE_INSTALL_PREFIX}/${PYTHON_INSTALL_DIR}
++  )
+ endif()
+ 
+ autoware_ament_auto_package(
+diff --git a/testing/autoware_testing/autoware_testing/planning/__init__.py b/testing/autoware_testing/autoware_testing/planning/__init__.py
+index ccfd859..0feeac9 100644
+--- a/testing/autoware_testing/autoware_testing/planning/__init__.py
++++ b/testing/autoware_testing/autoware_testing/planning/__init__.py
+@@ -26,15 +26,19 @@ from .interfaces import OUTPUT_TYPES
+ from .interfaces import PlanningInput
+ from .interfaces import PlanningOutput
+ from .interfaces import TopicSpec
++from .launch_slice import LaunchSlice
++from .launch_slice import SliceReport
+ 
+ __all__ = [
+     "ComponentConfig",
+     "INPUT_TYPES",
++    "LaunchSlice",
+     "OUTPUT_TYPES",
+     "PlannerAdapter",
+     "PlannerConfig",
+     "PlannerNotReadyError",
+     "PlanningInput",
+     "PlanningOutput",
++    "SliceReport",
+     "TopicSpec",
+ ]
+diff --git a/testing/autoware_testing/autoware_testing/planning/adapter.py b/testing/autoware_testing/autoware_testing/planning/adapter.py
+index 33671ed..cb2e0e6 100644
+--- a/testing/autoware_testing/autoware_testing/planning/adapter.py
++++ b/testing/autoware_testing/autoware_testing/planning/adapter.py
+@@ -80,19 +80,33 @@ class ComponentConfig:
+     #: Autoware planners that read their inputs with InterProcessPollingSubscriber (take() from
+     #: the RMW) must not enable it: an intra-process subscription ignores local publications.
+     use_intra_process_comms: bool = True
++    #: A launch file's own parameter arguments, in its order (``--params-file <path>``,
++    #: ``-p <name>:=<yaml>``); ``parameters`` and ``use_sim_time`` come after and win.
++    launch_parameter_args: Sequence[str] = ()
++    #: A launch file's own remappings, in its order. ``remappings`` come first: ROS applies
++    #: the first rule that matches, so they win over these.
++    launch_remappings: Sequence[tuple[str, str]] = ()
+ 
+     def ros_arguments(self) -> list[str]:
+         args: list[str] = []
+         for path in self.parameter_files:
+             args += ["--params-file", os.fspath(path)]
++        args += list(self.launch_parameter_args)
+         for key, value in {**self.parameters, "use_sim_time": True}.items():
+             text = yaml.safe_dump(value, default_flow_style=True).strip()
+             text = text.removesuffix("\n...").removesuffix("...").strip()
+             args += ["-p", f"{key}:={text}"]
+-        for src, dst in self.remappings.items():
++        for src, dst in [*self.remappings.items(), *self.launch_remappings]:
+             args += ["-r", f"{src}:={dst}"]
+         return args
+ 
++    @property
++    def fully_qualified_name(self) -> str:
++        namespace = self.namespace.rstrip("/")
++        if namespace and not namespace.startswith("/"):
++            namespace = "/" + namespace
++        return f"{namespace}/{self.name}"
++
+ 
+ @dataclass
+ class PlannerConfig:
+diff --git a/testing/autoware_testing/autoware_testing/planning/carla_scenario.py b/testing/autoware_testing/autoware_testing/planning/carla_scenario.py
+index 6e79c23..45ccc52 100644
+--- a/testing/autoware_testing/autoware_testing/planning/carla_scenario.py
++++ b/testing/autoware_testing/autoware_testing/planning/carla_scenario.py
+@@ -448,3 +448,19 @@ def _lanelet_heading(ll, point) -> float:
+         if best is None or d < best[0]:
+             best = (d, math.atan2(b.y - a.y, b.x - a.x))
+     return best[1] if best else 0.0
++
++
++def slice_driver(launch_slice: Any, **config: Any) -> PlanningScenarioDriver:
++    """Drive the ego with planners cut out of a launch file (:class:`LaunchSlice`).
++
++    The slice is built per scenario from the map it loaded; its default inputs (empty
++    pointcloud, operation mode, map projector info) go out with the ground truth.
++    """
++    config.setdefault("closed_loop", os.environ.get("PLANNING_SCENARIO_OPEN_LOOP", "0") != "1")
++    return PlanningScenarioDriver(
++        ScenarioDriverConfig(
++            planner=launch_slice.planner_config,
++            extra_inputs=launch_slice.extra_inputs,
++            **config,
++        )
++    )
+diff --git a/testing/autoware_testing/autoware_testing/planning/launch_slice.py b/testing/autoware_testing/autoware_testing/planning/launch_slice.py
+new file mode 100644
+index 0000000..411f593
+--- /dev/null
++++ b/testing/autoware_testing/autoware_testing/planning/launch_slice.py
+@@ -0,0 +1,641 @@
++# Copyright 2026 The Autoware Foundation
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++"""Planners cut out of a real launch file, ticked as the scenario test's planners.
++
++The launch file stays the one place the planners are described: which nodes, with which
++parameters and remappings. A slice picks some of its nodes; this module reads the launch
++file without starting anything, turns the picked nodes into components
++(:class:`~autoware_testing.planning.adapter.ComponentConfig`), loads them once to read
++from the ROS graph what each one publishes and subscribes to, and from that decides
++
++- the slice's inputs: topics a node of the slice reads and none publishes. The scenario's
++  ground truth feeds those it can (odometry, objects, route, map, ...), a default message
++  feeds a few more (an empty pointcloud, the operation mode), and the rest are reported;
++- the slice's output: the trajectory it ends in;
++- the order the planners run in each tick: upstream first, from the topics they share.
++
++A node a launch file starts as a process (``<node>``) has intra-process comms off; it is
++loaded the same way. A composable node keeps its ``use_intra_process_comms`` unless the
++slice turns it off (Autoware's polled readers do not hear intra-process publications).
++
++    slice_ = LaunchSlice(
++        "autoware_core_planning", "autoware_core_planning.launch.xml",
++        launch_arguments={"vehicle_param_file": ...},
++        include=["path_generator", "behavior_velocity_planner", ...],
++    )
++    planner_config = slice_.planner_config(lanelet2_map_path)
++"""
++
++from __future__ import annotations
++
++from dataclasses import dataclass
++from dataclasses import field
++import logging
++import os
++from pathlib import Path
++import re
++import time
++from typing import Any
++from typing import Callable
++from typing import Iterable
++from typing import Mapping
++from typing import Optional
++from typing import Sequence
++
++from ament_index_python.packages import get_package_prefix
++from ament_index_python.packages import get_package_share_directory
++
++from .adapter import ComponentConfig
++from .adapter import PlannerConfig
++from .interfaces import INPUT_TYPES
++from .interfaces import TopicSpec
++
++_LOG = logging.getLogger(__name__)
++
++#: Topics every node has; never a slice's input or output.
++_INFRASTRUCTURE_TOPICS = frozenset({"/rosout", "/parameter_events", "/clock"})
++#: The PlanningInput fields the scenario's ground truth fills, by message type.
++GROUND_TRUTH_INPUTS: dict[str, str] = {
++    INPUT_TYPES[name]: name for name in ("odometry", "acceleration", "predicted_objects", "route")
++}
++TRAJECTORY_TYPE = "autoware_planning_msgs/msg/Trajectory"
++
++
++# -- reading the launch file -------------------------------------------------------------------
++
++
++@dataclass
++class LaunchNode:
++    """A node as the launch file starts it, its substitutions performed."""
++
++    package: str
++    name: str
++    namespace: str
++    #: The executable (``<node exec=...>``); None for a composable node.
++    executable: Optional[str] = None
++    #: The component plugin; for an executable, read from its build (:func:`resolve_plugin`).
++    plugin: Optional[str] = None
++    parameter_args: list[str] = field(default_factory=list)
++    remappings: list[tuple[str, str]] = field(default_factory=list)
++    use_intra_process_comms: bool = False
++
++    @property
++    def fully_qualified_name(self) -> str:
++        return f"{self.namespace.rstrip('/')}/{self.name}"
++
++
++class LaunchSliceError(RuntimeError):
++    """The launch file or the slice cannot be turned into planners."""
++
++
++def read_launch(
++    package: str,
++    launch_file: str,
++    launch_arguments: Optional[Mapping[str, str]] = None,
++    global_parameter_files: Sequence[str] = (),
++) -> list[LaunchNode]:
++    """Read every node the launch file would start, without starting anything.
++
++    Arguments, groups, namespaces, includes and conditions are evaluated as ``ros2 launch``
++    would. An argument whose default cannot be evaluated (a package that is not installed)
++    is left unresolved: that is an error only for the nodes that use it.
++
++    ``global_parameter_files`` go to every node first, as Autoware's top-level launch gives
++    them (``global_params``: the vehicle info) through autoware_global_parameter_loader.
++    """
++    from launch import LaunchContext
++    from launch.launch_description_sources import AnyLaunchDescriptionSource
++
++    path = launch_file
++    if not os.path.isabs(path):
++        path = os.path.join(get_package_share_directory(package), "launch", launch_file)
++    context = LaunchContext()
++    context.launch_configurations.update(dict(launch_arguments or {}))
++    if global_parameter_files:
++        context.launch_configurations["global_params"] = [
++            os.fspath(p) for p in global_parameter_files
++        ]
++    description = AnyLaunchDescriptionSource(path).get_launch_description(context)
++    nodes: list[LaunchNode] = []
++    _walk([description], context, nodes)
++    return nodes
++
++
++def _walk(entities: Iterable[Any], context: Any, nodes: list[LaunchNode]) -> None:
++    from launch import Action
++    from launch.actions import DeclareLaunchArgument
++    from launch.actions import ExecuteProcess
++    from launch_ros.actions import ComposableNodeContainer
++    from launch_ros.actions import LoadComposableNodes
++    from launch_ros.actions import Node
++
++    for entity in entities:
++        if isinstance(entity, Action) and entity.condition is not None:
++            if not entity.condition.evaluate(context):
++                continue
++        if isinstance(entity, DeclareLaunchArgument):
++            try:
++                entity.visit(context)
++            except Exception as error:  # noqa: B902 (any substitution failure)
++                context.launch_configurations[entity.name] = f"<unresolved {entity.name}: {error}>"
++            continue
++        if isinstance(entity, ComposableNodeContainer):
++            descriptions = entity._ComposableNodeContainer__composable_node_descriptions or []
++            nodes.extend(_composable(d, context) for d in descriptions)
++            continue
++        if isinstance(entity, LoadComposableNodes):
++            descriptions = entity._LoadComposableNodes__composable_node_descriptions or []
++            nodes.extend(_composable(d, context) for d in descriptions)
++            continue
++        if isinstance(entity, Node):
++            node = _process_node(entity, context)
++            if node is not None:
++                nodes.append(node)
++            continue
++        if isinstance(entity, ExecuteProcess):
++            _LOG.info("launch: skipping a process that is not a ROS node: %s", entity)
++            continue
++        children = entity.visit(context)
++        if children:
++            _walk(children, context, nodes)
++
++
++def _process_node(action: Any, context: Any) -> Optional[LaunchNode]:
++    try:
++        action._perform_substitutions(context)
++    except Exception as error:  # noqa: B902
++        _LOG.warning("launch: cannot evaluate node %s: %s", action.node_name, error)
++        return None
++    args: list[str] = []
++    for argument, is_file in action._Node__expanded_parameter_arguments or []:
++        args += ["--params-file", argument] if is_file else ["-p", argument]
++    from launch.utilities import perform_substitutions
++
++    return LaunchNode(
++        package=perform_substitutions(context, action.node_package),
++        executable=perform_substitutions(context, action.node_executable),
++        name=action._Node__expanded_node_name,
++        namespace=action._Node__expanded_node_namespace or "/",
++        parameter_args=args,
++        remappings=list(action._Node__expanded_remappings or []),
++        # A process: rclcpp's default, intra-process off.
++        use_intra_process_comms=False,
++    )
++
++
++def _composable(description: Any, context: Any) -> LaunchNode:
++    from launch_ros.actions.load_composable_nodes import get_composable_node_load_request
++    from rclpy.parameter import parameter_value_to_python
++    import yaml
++
++    request = get_composable_node_load_request(description, context)
++    args: list[str] = []
++    for parameter in request.parameters:
++        value = parameter_value_to_python(parameter.value)
++        text = yaml.safe_dump(value, default_flow_style=True).strip()
++        text = text.removesuffix("\n...").removesuffix("...").strip()
++        args += ["-p", f"{parameter.name}:={text}"]
++    ipc = any(
++        p.name == "use_intra_process_comms" and parameter_value_to_python(p.value)
++        for p in request.extra_arguments
++    )
++    return LaunchNode(
++        package=request.package_name,
++        plugin=request.plugin_name,
++        name=request.node_name,
++        namespace=request.node_namespace or "/",
++        parameter_args=args,
++        remappings=[tuple(rule.split(":=", 1)) for rule in request.remap_rules],
++        use_intra_process_comms=ipc,
++    )
++
++
++_FACTORY = re.compile(rb"NodeFactoryTemplate<([A-Za-z_][A-Za-z0-9_:]*)>")
++
++
++def resolve_plugin(package: str, executable: str) -> str:
++    """Return the component an executable runs.
++
++    ``rclcpp_components_register_node(... EXECUTABLE <exe>)`` builds an executable that loads
++    its component by its ``NodeFactoryTemplate<plugin>`` class name; read it from the
++    executable. A package that registers one component only needs no reading.
++    """
++    from ament_index_python.resources import get_resource
++
++    content, _ = get_resource("rclcpp_components", package)
++    registered = [line.split(";")[0] for line in content.splitlines() if line.strip()]
++    if len(registered) == 1:
++        return registered[0]
++    binary = Path(get_package_prefix(package)) / "lib" / package / executable
++    found = set(_FACTORY.findall(binary.read_bytes())) if binary.exists() else set()
++    names = sorted(name.decode() for name in found if name.decode() in registered)
++    if len(names) != 1:
++        raise LaunchSliceError(
++            f"{package}/{executable}: cannot tell which of its components {registered} it runs "
++            f"(found {names}); name it in LaunchSlice(plugins={{'<node>': '<plugin>'}})"
++        )
++    return names[0]
++
++
++# -- the slice ----------------------------------------------------------------------------------
++
++
++@dataclass
++class SliceReport:
++    """What the slice reads, feeds and leaves out; logged at start and kept for the test."""
++
++    nodes: list[str]
++    execution_order: list[str]
++    #: Slice inputs and what feeds them: a PlanningInput field, a default, or None (nothing).
++    inputs: dict[str, Optional[str]]
++    output: str
++    internal: list[str]
++    cycles: list[str] = field(default_factory=list)
++
++    def describe(self) -> str:
++        fed = {t: s for t, s in self.inputs.items() if s}
++        unfed = sorted(t for t, s in self.inputs.items() if not s)
++        lines = [
++            f"slice: {' -> '.join(self.execution_order)}",
++            f"  output: {self.output}",
++            *(f"  input {t} <- {s}" for t, s in sorted(fed.items())),
++            *(f"  input {t} <- nothing (no ground truth for it)" for t in unfed),
++        ]
++        if self.cycles:
++            lines.append(f"  cycles (read one tick late): {', '.join(self.cycles)}")
++        return "\n".join(lines)
++
++
++#: Default messages for slice inputs no ground truth covers: type -> (stamp, first) -> msg.
++DefaultInput = Callable[[Any, bool], Optional[Any]]
++
++
++def _empty_pointcloud(stamp: Any, first: bool) -> Any:
++    from sensor_msgs.msg import PointCloud2
++    from std_msgs.msg import Header
++
++    return PointCloud2(header=Header(stamp=stamp, frame_id="base_link"))
++
++
++def _no_traffic_signals(stamp: Any, first: bool) -> Any:
++    from autoware_perception_msgs.msg import TrafficLightGroupArray
++
++    return TrafficLightGroupArray(stamp=stamp)
++
++
++def _autonomous(stamp: Any, first: bool) -> Any:
++    from autoware_adapi_v1_msgs.msg import OperationModeState
++
++    if not first:
++        return None
++    return OperationModeState(
++        stamp=stamp,
++        mode=OperationModeState.AUTONOMOUS,
++        is_autoware_control_enabled=True,
++        is_in_transition=False,
++        is_stop_mode_available=True,
++        is_autonomous_mode_available=True,
++    )
++
++
++def _local_projector(stamp: Any, first: bool) -> Any:
++    from autoware_map_msgs.msg import MapProjectorInfo
++
++    return MapProjectorInfo(projector_type=MapProjectorInfo.LOCAL) if first else None
++
++
++DEFAULT_INPUTS: dict[str, DefaultInput] = {
++    "sensor_msgs/msg/PointCloud2": _empty_pointcloud,
++    "autoware_perception_msgs/msg/TrafficLightGroupArray": _no_traffic_signals,
++    "autoware_adapi_v1_msgs/msg/OperationModeState": _autonomous,
++    "autoware_map_msgs/msg/MapProjectorInfo": _local_projector,
++}
++
++
++def lanelet2_map_loader(lanelet2_map_path: str) -> ComponentConfig:
++    """Autoware's Lanelet2 map loader: publishes the scenario's map as ``/map/vector_map``."""
++    return ComponentConfig(
++        package="autoware_map_loader",
++        plugin="autoware::map_loader::Lanelet2MapLoaderNode",
++        name="lanelet2_map_loader",
++        namespace="/map",
++        executor="/map/lanelet2_map_loader",
++        parameter_files=[
++            os.path.join(
++                get_package_share_directory("autoware_map_loader"),
++                "config",
++                "lanelet2_map_loader.param.yaml",
++            )
++        ],
++        parameters={
++            "lanelet2_map_path": lanelet2_map_path,
++            "enable_selected_map_loading": False,
++            "lanelet2_map_metadata_path": "",
++        },
++        # Its topics are the component interface's absolute names (/map/vector_map, ...).
++        use_intra_process_comms=False,
++    )
++
++
++@dataclass
++class LaunchSlice:
++    """Some nodes of a launch file, as the planners of a scenario test."""
++
++    package: str
++    launch_file: str
++    launch_arguments: Mapping[str, str] = field(default_factory=dict)
++    #: Parameter files every node gets first, as from the top-level launch (``global_params``).
++    global_parameter_files: Sequence[str] = ()
++    #: Node names (or fully qualified names) to keep; None: every node of the launch file.
++    include: Optional[Sequence[str]] = None
++    exclude: Sequence[str] = ()
++    #: Per node: remappings that override the launch file's (e.g. to bypass a cut-out node).
++    rewire: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
++    #: Per node: parameters that override the launch file's.
++    parameters: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
++    #: Per node: the plugin, where it cannot be read from the executable.
++    plugins: Mapping[str, str] = field(default_factory=dict)
++    #: The trajectory topic the slice ends in; None: the one trajectory no node of it reads.
++    output_topic: Optional[str] = None
++    #: Nodes outside the launch file that provide inputs (built from the scenario's map).
++    providers: Callable[[str], Sequence[ComponentConfig]] = lambda path: [lanelet2_map_loader(path)]
++    #: Topics the providers publish once running, though not yet when the slice is
++    #: discovered: the map loader creates /map/vector_map when the projector info arrives.
++    provided_topics: Mapping[str, str] = field(
++        default_factory=lambda: {"/map/vector_map": INPUT_TYPES["vector_map"]}
++    )
++    default_inputs: Mapping[str, DefaultInput] = field(default_factory=lambda: dict(DEFAULT_INPUTS))
++    discovery_timeout_s: float = 10.0
++    report: Optional[SliceReport] = None
++    _defaults: dict[str, DefaultInput] = field(default_factory=dict, repr=False)
++
++    # -- building -----------------------------------------------------------------------
++
++    def components(self) -> list[ComponentConfig]:
++        """Turn the slice's nodes into components, each on an executor of its own."""
++        nodes = read_launch(
++            self.package, self.launch_file, self.launch_arguments, self.global_parameter_files
++        )
++        picked = [n for n in nodes if self._picked(n)]
++        if self.include is not None:
++            missing = [
++                i
++                for i in self.include
++                if not any(i in (n.name, n.fully_qualified_name) for n in picked)
++            ]
++            if missing:
++                raise LaunchSliceError(
++                    f"{self.launch_file} starts no node named {missing}; "
++                    f"it starts {[n.fully_qualified_name for n in nodes]}"
++                )
++        components = []
++        for node in picked:
++            for argument in node.parameter_args:
++                if argument.startswith("<unresolved"):
++                    raise LaunchSliceError(f"{node.fully_qualified_name}: {argument}")
++            plugin = self.plugins.get(node.name) or node.plugin
++            if plugin is None:
++                plugin = resolve_plugin(node.package, node.executable or "")
++            components.append(
++                ComponentConfig(
++                    package=node.package,
++                    plugin=plugin,
++                    name=node.name,
++                    namespace=node.namespace,
++                    executor=node.fully_qualified_name,
++                    launch_parameter_args=node.parameter_args,
++                    launch_remappings=node.remappings,
++                    remappings=dict(self.rewire.get(node.name, {})),
++                    parameters=dict(self.parameters.get(node.name, {})),
++                    use_intra_process_comms=node.use_intra_process_comms,
++                )
++            )
++        return components
++
++    def _picked(self, node: LaunchNode) -> bool:
++        names = (node.name, node.fully_qualified_name)
++        if any(name in self.exclude for name in names):
++            return False
++        return self.include is None or any(name in self.include for name in names)
++
++    def planner_config(self, lanelet2_map_path: str) -> PlannerConfig:
++        """Load the slice once to read its topics, then describe it as the test's planners."""
++        components = self.components()
++        providers = list(self.providers(lanelet2_map_path))
++        endpoints = discover_endpoints([*providers, *components], self.discovery_timeout_s)
++        config, report, defaults = plan_slice(
++            providers,
++            components,
++            endpoints,
++            self.output_topic,
++            self.default_inputs,
++            self.provided_topics,
++        )
++        self.report, self._defaults = report, defaults
++        _LOG.info("%s", report.describe())
++        return config
++
++    def extra_inputs(self, seconds: float, first: bool) -> dict[str, Any]:
++        """Build the default messages of this tick, for ScenarioDriverConfig.extra_inputs."""
++        from .interfaces import to_time
++
++        stamp = to_time(seconds)
++        out = {}
++        for name, make in self._defaults.items():
++            message = make(stamp, first)
++            if message is not None:
++                out[name] = message
++        return out
++
++
++# -- the graph ----------------------------------------------------------------------------------
++
++
++Endpoints = dict[str, tuple[dict[str, list[str]], dict[str, list[str]]]]
++
++
++def discover_endpoints(components: Sequence[ComponentConfig], timeout_s: float) -> Endpoints:
++    """Load the components once and read each one's publishers and subscriptions."""
++    from autoware_testing import _planning_native as native
++
++    domain = int(os.environ["ROS_DOMAIN_ID"]) if os.environ.get("ROS_DOMAIN_ID") else None
++    context = native.Context(["autoware_testing_slice_discovery"], domain)
++    try:
++        executor = native.SingleThreadedExecutor(context)
++        io = native.IoNode(context, "planning_slice_discovery", False)
++        executor.add_node(io.node_base())
++        loader = native.ComponentLoader(context, "planning_slice_discovery_container")
++        for component in components:
++            try:
++                loader.load(
++                    executor,
++                    component.package,
++                    component.plugin,
++                    component.name,
++                    component.namespace,
++                    component.ros_arguments(),
++                    component.use_intra_process_comms,
++                )
++            except RuntimeError as error:
++                raise LaunchSliceError(
++                    f"cannot load {component.fully_qualified_name} ({component.plugin}): {error}"
++                ) from error
++        # The graph is local to the process, but it settles over a few rounds.
++        deadline = time.monotonic() + timeout_s
++        previous: Optional[Endpoints] = None
++        while True:
++            executor.spin_some(0.01)
++            current = {
++                c.fully_qualified_name: _strip(
++                    io.node_endpoints(c.name, _namespace(c.fully_qualified_name))
++                )
++                for c in components
++            }
++            settled = all(pubs or subs for pubs, subs in current.values())
++            if (settled and current == previous) or time.monotonic() > deadline:
++                break
++            previous = current
++            time.sleep(0.05)
++        loader.unload_all()
++        return current
++    finally:
++        context.shutdown()
++
++
++def _namespace(fully_qualified_name: str) -> str:
++    return fully_qualified_name.rsplit("/", 1)[0] or "/"
++
++
++def _strip(endpoints: Any) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
++    pubs, subs = endpoints
++    keep = lambda t: t not in _INFRASTRUCTURE_TOPICS  # noqa: E731
++    return (
++        {t: list(v) for t, v in pubs.items() if keep(t)},
++        {t: list(v) for t, v in subs.items() if keep(t)},
++    )
++
++
++def plan_slice(
++    providers: Sequence[ComponentConfig],
++    components: Sequence[ComponentConfig],
++    endpoints: Endpoints,
++    output_topic: Optional[str],
++    default_inputs: Mapping[str, DefaultInput],
++    provided_topics: Mapping[str, str] = {},  # noqa: B006 (read only)
++) -> tuple[PlannerConfig, SliceReport, dict[str, DefaultInput]]:
++    """Decide the slice's inputs, output and execution order from its nodes' endpoints."""
++    everything = [*providers, *components]
++    published: dict[str, str] = dict(provided_topics)
++    for c in everything:
++        for topic, types in endpoints[c.fully_qualified_name][0].items():
++            published.setdefault(topic, types[0])
++    read: dict[str, str] = {}
++    for c in everything:
++        for topic, types in endpoints[c.fully_qualified_name][1].items():
++            read.setdefault(topic, types[0])
++
++    # Inputs: read by the slice, published by none of it.
++    inputs: dict[str, TopicSpec] = {}
++    extra_inputs: dict[str, TopicSpec] = {}
++    defaults: dict[str, DefaultInput] = {}
++    fed_by: dict[str, Optional[str]] = {}
++    for topic, type_name in sorted(read.items()):
++        if topic in published:
++            continue
++        # Reliable and transient local: compatible with every subscriber's QoS, and a
++        # message sent once (the operation mode) still reaches a late reader.
++        spec = TopicSpec(topic, _message(type_name), depth=1, transient_local=True)
++        field_name = GROUND_TRUTH_INPUTS.get(type_name)
++        if field_name is not None and field_name not in inputs:
++            inputs[field_name] = spec
++            fed_by[topic] = f"ground truth ({field_name})"
++        elif type_name in default_inputs:
++            name = _input_name(topic)
++            extra_inputs[name] = spec
++            defaults[name] = default_inputs[type_name]
++            fed_by[topic] = f"default {type_name.rsplit('/', 1)[-1]}"
++        else:
++            fed_by[topic] = None
++
++    # Output: the trajectory the slice ends in.
++    terminal = sorted(
++        t
++        for t, ty in published.items()
++        if ty == TRAJECTORY_TYPE and t not in read and "/debug/" not in t
++    )
++    if output_topic is None:
++        if "/planning/trajectory" in terminal:
++            output_topic = "/planning/trajectory"
++        elif len(terminal) == 1:
++            output_topic = terminal[0]
++        else:
++            raise LaunchSliceError(
++                f"the slice ends in {len(terminal)} trajectories {terminal}; "
++                "name one with output_topic (or rewire a cut-out node)"
++            )
++    elif output_topic not in published:
++        raise LaunchSliceError(f"no node of the slice publishes {output_topic}")
++
++    order, cycles = _execution_order(everything, endpoints)
++    config = PlannerConfig(
++        components=everything,
++        execution_order=order,
++        inputs=inputs,
++        outputs={"trajectory": TopicSpec(output_topic, _message(TRAJECTORY_TYPE))},
++        extra_inputs=extra_inputs,
++    )
++    report = SliceReport(
++        nodes=[c.fully_qualified_name for c in components],
++        execution_order=order,
++        inputs=fed_by,
++        output=output_topic,
++        internal=sorted(t for t in read if t in published),
++        cycles=cycles,
++    )
++    return config, report, defaults
++
++
++def _execution_order(
++    components: Sequence[ComponentConfig], endpoints: Endpoints
++) -> tuple[list[str], list[str]]:
++    """Upstream first (by the topics the nodes share); launch order breaks ties and cycles."""
++    names = [c.fully_qualified_name for c in components]
++    upstream: dict[str, set[str]] = {n: set() for n in names}
++    for reader in names:
++        for topic in endpoints[reader][1]:
++            for writer in names:
++                if writer != reader and topic in endpoints[writer][0]:
++                    upstream[reader].add(writer)
++    order: list[str] = []
++    cycles: list[str] = []
++    remaining = list(names)
++    while remaining:
++        ready = [n for n in remaining if upstream[n] <= set(order)]
++        if not ready:
++            # A cycle: run the earliest in launch order; it reads the rest one tick late.
++            ready = [remaining[0]]
++            cycles.append(remaining[0])
++        order.append(ready[0])
++        remaining.remove(ready[0])
++    return order, cycles
++
++
++def _input_name(topic: str) -> str:
++    return topic.strip("/").replace("/", "__")
++
++
++def _message(type_name: str) -> type:
++    from rosidl_runtime_py.utilities import get_message
++
++    return get_message(type_name)
+diff --git a/testing/autoware_testing/design/planning_scenario_testing-design.md b/testing/autoware_testing/design/planning_scenario_testing-design.md
+index 3476ff8..b22cb94 100644
+--- a/testing/autoware_testing/design/planning_scenario_testing-design.md
++++ b/testing/autoware_testing/design/planning_scenario_testing-design.md
+@@ -171,6 +171,66 @@ record (`planning.jsonl`: what updated, spin time per planner, the plan's speeds
+ It is skipped when the scenario environment is not installed;
+ `AUTOWARE_PLANNING_SCENARIO_REQUIRED=1` makes that a failure (for CI).
+ 
++### Slices of a launch file
++
++A hand-written pipeline (above) tests one planner fast; it does not test the planners as
++they are deployed. A slice cuts some nodes out of a real launch file and runs them with
++the launch file's own parameters and remappings, so the launch file stays the one
++description of the planners:
++
++```python
++from autoware_testing.planning.carla_scenario import slice_driver
++from autoware_testing.planning.launch_slice import LaunchSlice
++
++def behavior():
++    return slice_driver(LaunchSlice(
++        "autoware_core_planning", "autoware_core_planning.launch.xml",
++        launch_arguments={"vehicle_param_file": VEHICLE_INFO, "is_simulation": "true"},
++        global_parameter_files=[VEHICLE_INFO],          # as autoware_global_parameter_loader
++        include=["path_generator", "behavior_velocity_planner",
++                 "path_to_trajectory_converter", "velocity_smoother"],
++        # motion_velocity_planner is cut out: the smoother reads the converted path instead
++        rewire={"velocity_smoother": {"~/input/trajectory": ".../path_optimizer/trajectory"}},
++    ))
++```
++
++1. **Read** (`read_launch`): the launch file is evaluated as `ros2 launch` would (arguments,
++   groups, namespaces, includes, conditions), but nothing is started. A `<node>` becomes
++   its component: `rclcpp_components_register_node` builds an executable that loads its
++   component by its `NodeFactoryTemplate<plugin>` name, which is read from the executable
++   (`resolve_plugin`). A `<node>` is a process with intra-process comms off, and is loaded
++   that way. An argument whose default cannot be evaluated (the uninstalled mission
++   planner's) is an error only for the nodes that use it.
++2. **Cut**: `include` / `exclude` by node name; `rewire` prepends remappings (ROS applies the
++   first matching rule) to bypass a cut-out node; `parameters` override per node.
++3. **Discover** (`discover_endpoints`): the slice and its providers (Autoware's Lanelet2 map
++   loader, from the scenario's map) are loaded once and the ROS graph gives what each node
++   publishes and subscribes to.
++4. **Plan** (`plan_slice`): a topic the slice reads and none of it publishes is an input.
++   The ground truth feeds those of its types (odometry, acceleration, objects, route), a
++   default feeds a few more (empty pointcloud, no traffic signals, the operation mode, the
++   map projector info), and the rest are reported. The trajectory no node of the slice reads
++   is the output. Nodes run upstream first; a cycle is broken in launch order, read one tick
++   late.
++
++The plan is logged at the start of every scenario:
++
++```text
++slice: /map/lanelet2_map_loader -> .../path_generator -> .../behavior_velocity_planner
++       -> .../path_to_trajectory_converter -> /planning/scenario_planning/velocity_smoother
++  output: /planning/trajectory
++  input /localization/kinematic_state <- ground truth (odometry)
++  input /planning/route <- ground truth (route)
++  input /system/operation_mode/state <- default OperationModeState
++  input /perception/occupancy_grid_map/map <- nothing (no ground truth for it)
++  ...
++```
++
++`autoware_core_planning` registers two slices of its launch file against the stop-sign
++scenario (`test/planning_scenario/core_planning_slices.py`): `lane_driving` (everything but
++the mission planner) and `behavior` (motion_velocity_planner cut out). A launch file in
++another repository (autoware_launch) is sliced the same way.
++
+ ### The scenario environment
+ 
+ ```bash
+@@ -196,6 +256,18 @@ environment's Python.
+ 13 s of simulated time in 27 s of wall time (261 ticks), the scenario framework's own
+ start-up included.
+ 
++The `lane_driving` slice of `autoware_core_planning.launch.xml` (its own parameters,
++JerkFiltered smoother): 10.6 s of simulated time in 22.6 s of wall time (211 ticks).
++
++| Node                         | First tick | Mean after | Max after |
++| ---------------------------- | ---------- | ---------- | --------- |
++| lanelet2_map_loader          | 0.41 s     | 0.2 ms     | 1.0 ms    |
++| path_generator               | 0.29 s     | 3.7 ms     | 11 ms     |
++| behavior_velocity_planner    | 0.55 s     | 0.4 ms     | 1.2 ms    |
++| path_to_trajectory_converter | 3 ms       | 0.2 ms     | 0.9 ms    |
++| motion_velocity_planner      | 0.59 s     | 1.1 ms     | 4.8 ms    |
++| velocity_smoother            | 5 ms       | 1.7 ms     | 6.3 ms    |
++
+ ## Assumptions / Known limits
+ 
+ - One `PlannerAdapter` per process at a time (the default rclcpp context, finding 2).
+@@ -204,6 +276,11 @@ start-up included.
+ - No TF is published; a planner that looks up `map`→`base_link` through TF needs it added.
+ - Vehicle info is `autoware_test_utils`'s test vehicle, not the scenario's vehicle.
+ - The route's segments carry the preferred lanelet only (no lane-change neighbours).
++- A slice's inputs without a ground truth or default (occupancy grid, external velocity
++  limits, TF) are reported and left unfed; a planner that waits for one of them will not
++  plan.
++- A provider topic created only once the provider runs is declared (`provided_topics`:
++  `/map/vector_map`), since discovery does not see it.
+ 
+ ## Proposed framework extension
+ 
+@@ -220,5 +297,8 @@ follower track it, instead of re-deriving the speeds from timed poses (finding 8
+    fixtures, `add_planning_scenario_test()`.
+ 3. `autoware-eval-scenarios` on PyPI (scenario package, maps, `+planning_test=default`).
+ 4. `autoware_core`: the stop_line closed-loop test, then one per planner.
+-5. `autoware_universe`: planner tests through the same CMake function.
+-6. `autoware_carla_scenario`: plan speeds through the driver path (extension above).
++5. `autoware_core`: `launch_slice` (reading launch files, discovery, planning a slice) and
++   the `autoware_core_planning` slice tests.
++6. `autoware_launch`: slices of the deployed planning launch with its parameters.
++7. `autoware_universe`: planner tests through the same CMake function.
++8. `autoware_carla_scenario`: plan speeds through the driver path (extension above).
+diff --git a/testing/autoware_testing/src/python_bindings.cpp b/testing/autoware_testing/src/python_bindings.cpp
+index 235c3e7..b41355f 100644
+--- a/testing/autoware_testing/src/python_bindings.cpp
++++ b/testing/autoware_testing/src/python_bindings.cpp
+@@ -340,6 +340,18 @@ public:
+     return node_->get_topic_names_and_types();
+   }
+ 
++  /// What one node publishes and subscribes to, from the ROS graph: {topic: [types]} each.
++  std::pair<
++    std::map<std::string, std::vector<std::string>>,
++    std::map<std::string, std::vector<std::string>>>
++  node_endpoints(const std::string & node_name, const std::string & node_namespace) const
++  {
++    const std::string ns = node_namespace.empty() ? "/" : node_namespace;
++    return {
++      node_->get_node_graph_interface()->get_publisher_names_and_types_by_node(node_name, ns),
++      node_->get_node_graph_interface()->get_subscriber_names_and_types_by_node(node_name, ns)};
++  }
++
+ private:
+   std::shared_ptr<rclcpp::GenericPublisher> publisher(const std::string & topic)
+   {
+@@ -411,5 +423,7 @@ PYBIND11_MODULE(_planning_native, m)
+       py::arg("depth"), py::arg("reliable"), py::arg("transient_local"))
+     .def("publisher_count", &IoNode::publisher_count, py::arg("topic"))
+     .def("take", &IoNode::take, py::arg("topic"))
+-    .def("topic_names_and_types", &IoNode::topic_names_and_types);
++    .def("topic_names_and_types", &IoNode::topic_names_and_types)
++    .def(
++      "node_endpoints", &IoNode::node_endpoints, py::arg("node_name"), py::arg("node_namespace"));
+ }
+diff --git a/testing/autoware_testing/test/launch/slice_test.launch.xml b/testing/autoware_testing/test/launch/slice_test.launch.xml
+new file mode 100644
+index 0000000..a9cc353
+--- /dev/null
++++ b/testing/autoware_testing/test/launch/slice_test.launch.xml
+@@ -0,0 +1,19 @@
++<launch>
++  <arg name="topic_prefix" default="/test"/>
++  <arg name="needs_missing_package" default="$(find-pkg-share no_such_package_for_the_test)/x.yaml"/>
++  <arg name="with_extra" default="false"/>
++  <group>
++    <push-ros-namespace namespace="planning"/>
++    <node pkg="autoware_testing" exec="upstream_exe" name="upstream">
++      <param name="rate_hz" value="10.0"/>
++      <remap from="~/output/echo" to="$(var topic_prefix)/chain"/>
++    </node>
++    <node pkg="autoware_testing" exec="downstream_exe" name="downstream" namespace="motion">
++      <remap from="~/input/value" to="$(var topic_prefix)/chain"/>
++    </node>
++    <node pkg="autoware_testing" exec="extra_exe" name="extra" if="$(var with_extra)"/>
++    <node pkg="no_such_package_for_the_test" exec="x" name="uses_missing">
++      <param from="$(var needs_missing_package)"/>
++    </node>
++  </group>
++</launch>
+diff --git a/testing/autoware_testing/test/test_planning_launch_slice.py b/testing/autoware_testing/test/test_planning_launch_slice.py
+new file mode 100644
+index 0000000..364efa6
+--- /dev/null
++++ b/testing/autoware_testing/test/test_planning_launch_slice.py
+@@ -0,0 +1,143 @@
++# Copyright 2026 The Autoware Foundation
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++"""Reading a launch file and planning a slice of it (no planner is loaded)."""
++
++import os
++
++from autoware_testing.planning.adapter import ComponentConfig
++from autoware_testing.planning.launch_slice import DEFAULT_INPUTS
++from autoware_testing.planning.launch_slice import LaunchSliceError
++from autoware_testing.planning.launch_slice import plan_slice
++from autoware_testing.planning.launch_slice import read_launch
++import pytest
++
++LAUNCH = os.path.join(os.path.dirname(__file__), "launch", "slice_test.launch.xml")
++TRAJECTORY = "autoware_planning_msgs/msg/Trajectory"
++PATH = "autoware_planning_msgs/msg/Path"
++ODOMETRY = "nav_msgs/msg/Odometry"
++
++
++def _names(nodes):
++    return [n.fully_qualified_name for n in nodes]
++
++
++def test_read_launch_evaluates_namespaces_remaps_and_conditions():
++    nodes = read_launch("autoware_testing", LAUNCH)
++    assert _names(nodes) == [
++        "/planning/upstream",
++        "/planning/motion/downstream",
++        "/planning/uses_missing",
++    ]
++    upstream, downstream = nodes[0], nodes[1]
++    assert (upstream.package, upstream.executable) == ("autoware_testing", "upstream_exe")
++    assert upstream.remappings == [("~/output/echo", "/test/chain")]
++    assert downstream.remappings == [("~/input/value", "/test/chain")]
++    assert not upstream.use_intra_process_comms  # a process: rclcpp's default
++    # <param name= value=> become a parameter file, as ros2 launch passes them.
++    assert upstream.parameter_args[0] == "--params-file"
++
++
++def test_read_launch_arguments_and_global_params(tmp_path):
++    global_params = tmp_path / "vehicle.param.yaml"
++    global_params.write_text("/**:\n  ros__parameters:\n    wheel_radius: 0.4\n")
++    nodes = read_launch(
++        "autoware_testing",
++        LAUNCH,
++        {"topic_prefix": "/other", "with_extra": "true"},
++        [str(global_params)],
++    )
++    assert "/planning/extra" in _names(nodes)
++    assert nodes[0].remappings == [("~/output/echo", "/other/chain")]
++    assert nodes[0].parameter_args[:2] == ["--params-file", str(global_params)]
++
++
++def test_an_argument_that_cannot_be_evaluated_only_marks_its_users():
++    nodes = {n.name: n for n in read_launch("autoware_testing", LAUNCH)}
++    assert not any("<unresolved" in a for a in nodes["upstream"].parameter_args)
++
++
++def _component(name, namespace="/planning"):
++    return ComponentConfig(
++        package="p", plugin="p::N", name=name, namespace=namespace, executor=f"{namespace}/{name}"
++    )
++
++
++def _endpoints(**nodes):
++    return {f"/planning/{name}": spec for name, spec in nodes.items()}
++
++
++def test_plan_slice_inputs_output_and_order():
++    # Declared out of order: the order comes from the topics, not the list.
++    components = [_component("smoother"), _component("behavior")]
++    endpoints = _endpoints(
++        behavior=(
++            {"/path": [PATH]},
++            {
++                "/odom": [ODOMETRY],
++                "/pointcloud": ["sensor_msgs/msg/PointCloud2"],
++                "/grid": ["nav_msgs/msg/OccupancyGrid"],
++            },
++        ),
++        smoother=(
++            {"/planning/trajectory": [TRAJECTORY], "/debug/x": [TRAJECTORY]},
++            {"/path": [PATH], "/odom": [ODOMETRY]},
++        ),
++    )
++    config, report, defaults = plan_slice([], components, endpoints, None, DEFAULT_INPUTS)
++    assert config.execution_order == ["/planning/behavior", "/planning/smoother"]
++    assert {k: v.topic for k, v in config.inputs.items()} == {"odometry": "/odom"}
++    assert config.inputs["odometry"].transient_local  # reaches any subscriber QoS
++    assert list(config.extra_inputs) == ["pointcloud"] and list(defaults) == ["pointcloud"]
++    assert config.outputs["trajectory"].topic == "/planning/trajectory"
++    assert report.inputs["/grid"] is None  # reported, not fed
++    assert report.internal == ["/path"]
++
++
++def test_plan_slice_needs_one_trajectory():
++    components = [_component("a"), _component("b")]
++    endpoints = _endpoints(a=({"/ta": [TRAJECTORY]}, {}), b=({"/tb": [TRAJECTORY]}, {}))
++    with pytest.raises(LaunchSliceError, match="2 trajectories"):
++        plan_slice([], components, endpoints, None, DEFAULT_INPUTS)
++    config, _, _ = plan_slice([], components, endpoints, "/tb", DEFAULT_INPUTS)
++    assert config.outputs["trajectory"].topic == "/tb"
++
++
++def test_plan_slice_breaks_a_cycle_in_launch_order():
++    components = [_component("a"), _component("b")]
++    endpoints = _endpoints(
++        a=({"/x": [PATH], "/planning/trajectory": [TRAJECTORY]}, {"/y": [PATH]}),
++        b=({"/y": [PATH]}, {"/x": [PATH]}),
++    )
++    config, report, _ = plan_slice([], components, endpoints, None, DEFAULT_INPUTS)
++    assert config.execution_order == ["/planning/a", "/planning/b"]
++    assert report.cycles == ["/planning/a"]
++
++
++def test_provided_topics_are_not_inputs():
++    components = [_component("a")]
++    endpoints = _endpoints(
++        a=(
++            {"/planning/trajectory": [TRAJECTORY]},
++            {"/map/vector_map": ["autoware_map_msgs/msg/LaneletMapBin"]},
++        )
++    )
++    _, report, _ = plan_slice(
++        [],
++        components,
++        endpoints,
++        None,
++        DEFAULT_INPUTS,
++        {"/map/vector_map": "autoware_map_msgs/msg/LaneletMapBin"},
++    )
++    assert "/map/vector_map" not in report.inputs
+-- 
+2.43.0
+

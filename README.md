@@ -5,7 +5,7 @@ that could not be pushed from the session that wrote them. Apply it on the fork 
 
 ```bash
 git checkout -b claude/autoware-planning-scenario-testing-fgbjm9 fec4300
-git am 0001-*.patch 0002-*.patch 0003-*.patch
+git am 000*.patch
 ```
 
 Delete this branch once applied.

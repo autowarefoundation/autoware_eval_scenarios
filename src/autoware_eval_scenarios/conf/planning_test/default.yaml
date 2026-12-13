@@ -18,8 +18,8 @@ driver:
   policy_timestep_s: 0.05
   # No sensors: the planner is given ground truth.
   cameras: []
-  # The whole route, so the planner is given the route to the goal and not a window of it.
-  route_horizon_m: 2000.0
+  # How far the route the planner is given reaches is the scenario's (driver.route_horizon_m):
+  # it is sent once, so it should end past the scenario's goal, and not go round a loop.
   control:
     # The plan is tracked on its own clock: the driver contract carries poses and times, and
     # the pid controller re-derives speeds with an end-to-end planner's heuristics.

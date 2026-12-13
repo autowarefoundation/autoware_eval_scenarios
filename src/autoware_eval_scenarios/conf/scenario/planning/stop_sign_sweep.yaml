@@ -1,11 +1,12 @@
 # @package _global_
 # stop_sign over a grid: the ego's initial speed x where it starts (run with --multirun).
 #
-# From a standstill 15 m short of the stop line on lanelet 299, past it to lanelet 132.
-# Passes once the ego has stopped within s_margin of the line for stop_duration and then
-# reached restart_speed_kmh; fails on the timeout.
+# On Town10HD_Opt (map=town10hd_opt): short of the stop sign's line at the end of lanelet
+# 3095, straight across the junction (lanelet 5164) to lanelet 2924. Passes once the ego has
+# stopped within s_margin of the line for stop_duration and then reached restart_speed_kmh;
+# fails on the timeout.
 #
-#   scenario --multirun scenario=planning/stop_sign_sweep map=eval_nishishinjuku +planning_test=default ...
+#   scenario --multirun 'scenario=planning/stop_sign_sweep' map=town10hd_opt +planning_test=default ...
 
 scenario:
   name: temporary_stop
@@ -13,22 +14,26 @@ scenario:
   speed_threshold: 0.1
   stop_duration: 0.3
   restart_speed_kmh: 3.0
-  # Autoware pulls away gently (engage velocity, jerk-limited): ~10 s to the line, the
-  # stop line module's required stop, and the restart.
-  timeout_seconds: 20.0
+  # Autoware pulls away gently (engage velocity, jerk-limited): from a standstill 25 m
+  # short of the line it stops there at ~16 s, and is back at restart_speed_kmh at ~21 s.
+  timeout_seconds: 25.0
 
 ego:
   # A vehicle both CARLA and mini-carla have.
   vehicle_type: vehicle.lincoln.mkz
   initial_speed_kmh: 0.0
-  spawn_lanelet_id: 285
-  spawn_s: 38.07
-  goal_lanelet_id: 132
+  spawn_lanelet_id: 3095
+  spawn_s: 39.0
+  goal_lanelet_id: 2924
+
+driver:
+  # Past the junction into lanelet 2924 from the farther start too (25 + 31.5 + 13 m).
+  route_horizon_m: 70.0
 
 sweep:
   constraints:
     ego.initial_speed_kmh:
       - {type: values, values: [0.0, 15.0]}
-    # 25 m and 15 m short of the stop line.
+    # 25 m and 15 m short of the stop line (lanelet 3095 is 54 m long).
     ego.spawn_s:
-      - {type: values, values: [28.07, 38.07]}
+      - {type: values, values: [29.0, 39.0]}

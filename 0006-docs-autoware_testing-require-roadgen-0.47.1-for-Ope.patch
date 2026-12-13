@@ -1,0 +1,48 @@
+From 41a4ece69933489bee593cc0c9c46a005c2f6aeb Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 09:50:43 +0000
+Subject: [PATCH] docs(autoware_testing): require roadgen 0.47.1 for
+ OpenDRIVE-only maps
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_017krcQ7LNYaVwnJcGipwBhy
+Signed-off-by: Claude <noreply@anthropic.com>
+---
+ .../design/planning_scenario_testing-design.md     | 14 +++++++-------
+ 1 file changed, 7 insertions(+), 7 deletions(-)
+
+diff --git a/testing/autoware_testing/design/planning_scenario_testing-design.md b/testing/autoware_testing/design/planning_scenario_testing-design.md
+index d0ae92e..ae412bb 100644
+--- a/testing/autoware_testing/design/planning_scenario_testing-design.md
++++ b/testing/autoware_testing/design/planning_scenario_testing-design.md
+@@ -101,7 +101,7 @@ python3 -m autoware_testing.planning.scenario_test --name stop_sign_on_opendrive
+   scenario=... map=... map.lanelet2_path=null driver.map_dir=<dir>
+ ```
+ 
+-The scenario environment needs roadgen for it (`autoware-carla-scenario[map]`).
++The scenario environment needs roadgen 0.47.1 or later for it (`autoware-carla-scenario[map]`).
+ 
+ ### Following the plan
+ 
+@@ -302,12 +302,12 @@ JerkFiltered smoother): 10.6 s of simulated time in 22.6 s of wall time (211 tic
+ - A slice's inputs without a ground truth or default (occupancy grid, external velocity
+   limits, TF) are reported and left unfed; a planner that waits for one of them will not
+   plan.
+-- roadgen up to 0.47 converts an OpenDRIVE stop sign with no stop line object (CARLA writes
+-  them as a type 206 signal at the start of the connecting road) into a `traffic_sign`
+-  element without a `ref_line`, which Autoware's stop_line module does not stop for.
+-  hdmap_generator `1855cf9` draws the line across the junction mouth; with it, the
+-  stop-sign scenario passes on an OpenDRIVE-only map as on the original Lanelet2 map (stop
+-  line 17.7 m vs 17.6 m ahead at the start). It needs a roadgen release.
++- roadgen 0.47.1 or later is needed: earlier versions convert an OpenDRIVE stop sign with
++  no stop line object (CARLA writes them as a type 206 signal at the start of the
++  connecting road) into a `traffic_sign` element without a `ref_line`, which Autoware's
++  stop_line module does not stop for. With 0.47.1 the stop-sign scenario passes on an
++  OpenDRIVE-only map as on the original Lanelet2 map (stop line 17.7 m vs 17.6 m ahead at
++  the start); autoware-carla-scenario's `map` extra requires it.
+ - A scenario placed by lanelet ids runs on one Lanelet2 map only: roadgen's ids are not
+   the published map's.
+ - A provider topic created only once the provider runs is declared (`provided_topics`:
+-- 
+2.43.0
+

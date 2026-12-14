@@ -1,0 +1,33 @@
+# @package _global_
+# Stop at a stop line no traffic light governs, then go on (the framework's temporary_stop).
+#
+# On Town10HD_Opt (map=town10hd_opt: its Lanelet2 map from AutowareFoundation/carla-ue5-maps,
+# its OpenDRIVE from the CARLA town): from a standstill 15 m short of the stop sign's line at
+# the end of lanelet 3095, straight across the junction (lanelet 5164) to lanelet 2924.
+# Passes once the ego has stopped within s_margin of the line for stop_duration and then
+# reached restart_speed_kmh; fails on the timeout.
+#
+#   scenario scenario=planning/stop_sign map=town10hd_opt +planning_test=default ...
+
+scenario:
+  name: temporary_stop
+  s_margin: 5.0
+  speed_threshold: 0.1
+  stop_duration: 0.3
+  restart_speed_kmh: 3.0
+  # Autoware pulls away gently (engage velocity, jerk-limited): ~10 s to the line, the
+  # stop line module's required stop, and the restart.
+  timeout_seconds: 20.0
+
+ego:
+  # A vehicle both CARLA and mini-carla have.
+  vehicle_type: vehicle.lincoln.mkz
+  initial_speed_kmh: 0.0
+  spawn_lanelet_id: 3095
+  spawn_s: 39.0
+  goal_lanelet_id: 2924
+
+driver:
+  # The route the planner is given ends past the junction, in lanelet 2924: the planner is
+  # sent it once, and a longer one runs round Town10's ring road.
+  route_horizon_m: 60.0

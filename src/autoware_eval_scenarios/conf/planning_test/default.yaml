@@ -1,0 +1,30 @@
+# @package _global_
+# How a planning scenario test runs a scenario (+planning_test=default):
+#
+# - on mini-carla: no GPU, no Unreal Engine, no CARLA installation;
+# - the ego is handed to the planner under test, served in the runner's own process and
+#   called from its tick loop (driver.transport=direct): the planner test names it with
+#   driver.policy=<module>:<factory>;
+# - the runner's trajectory follower tracks the planner's trajectory.
+server:
+  backend: mini_carla
+
+ego:
+  entity: carla_driver
+
+driver:
+  transport: direct
+  # The planner runs every simulation step (0.05 s); its own timers decide when it plans.
+  policy_timestep_s: 0.05
+  # No sensors: the planner is given ground truth.
+  cameras: []
+  # How far the route the planner is given reaches is the scenario's (driver.route_horizon_m):
+  # it is sent once, so it should end past the scenario's goal, and not go round a loop.
+  control:
+    # The plan is tracked on its own clock: the driver contract carries poses and times, and
+    # the pid controller re-derives speeds with an end-to-end planner's heuristics.
+    longitudinal_controller: time_indexed
+    # mini-carla's Lincoln MKZ does not pull away in gear at the default 0.3.
+    throttle_deadband: 0.4
+
+typecheck: off

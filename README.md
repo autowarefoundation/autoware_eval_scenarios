@@ -35,9 +35,12 @@ The scenarios run in the scenario environment, a pipx-managed venv on the ROS Py
 planners' `rclpy` and message packages are importable there):
 
 ```bash
-pipx install --python "$(command -v python3)" --system-site-packages autoware-carla-scenario
+pipx install --python "$(command -v python3)" --system-site-packages 'autoware-carla-scenario[map]'
 pipx inject autoware-carla-scenario autoware-eval-scenarios
 ```
+
+The `map` extra (roadgen) is only for a planner that reads the driver map set the run
+converts from the world's OpenDRIVE (`driver.map_dir`); the other runs do not need it.
 
 ## Run
 

@@ -7,8 +7,10 @@ license = "Apache-2.0"
 requires-python = ">=3.10,<3.15"
 dependencies = [
     # The scenario framework: its runner, its scenario classes (temporary_stop, ...),
-    # mini-carla, the trajectory follower and the conditions. Nothing ROS.
-    "autoware-carla-scenario>=31.10,<32",
+    # mini-carla, the trajectory follower and the conditions. Nothing ROS. 31.13.1:
+    # the driver's sensor visibility (actor_sensors) and roadgen 0.47.2 in the `map`
+    # extra, which a driver map set (driver.map_dir) of Town10HD_Opt needs.
+    "autoware-carla-scenario>=31.13.1,<32",
 ]
 
 [dependency-groups]

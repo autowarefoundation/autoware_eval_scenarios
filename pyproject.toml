@@ -1,31 +1,61 @@
 [project]
-name = "autoware-eval-scenarios"
+name = "stop-sign-scenario"
 version = "0.1.0"
-description = "Reusable evaluation scenarios for Autoware planners, run by autoware_carla_scenario"
-readme = "README.md"
-license = "Apache-2.0"
-requires-python = ">=3.10,<3.15"
+description = "Stop at a stop line no traffic light governs, then go on. On Town10HD_Opt, short of the stop sign's line at the end of lanelet 3095, straight across the junction (lanelet 5164) to lanelet 2924. Passes once the ego has stopped with its front bumper within 5 m of the line for 0.3 s and then reached 3 km/h; fails on the timeout. The sweep runs it from a standstill and from 15 km/h, 15 m and 25 m short of the line."
+# Matches the framework's own requirement -- the interpreters its CI tests --
+# so a scenario package cannot be looser than the framework it runs on. The
+# wheelhouse is resolved for each of them.
+requires-python = ">=3.10, <3.15"
 dependencies = [
-    # The scenario framework: its runner, its scenario classes (temporary_stop, ...),
-    # mini-carla, the trajectory follower and the conditions. Nothing ROS. 31.13.1:
-    # the driver's sensor visibility (actor_sensors) and roadgen 0.47.2 in the `map`
-    # extra, which a driver map set (driver.map_dir) of Town10HD_Opt needs.
-    "autoware-carla-scenario>=31.13.1,<32",
+    # Pinned to an exact release: a scenario package is only reproducible if the framework underneath it cannot move.
+    "autoware-carla-scenario==34.26.0",
 ]
 
-[dependency-groups]
-dev = ["pytest"]
-
-# How the framework finds this package: `scenario` calls register() at start-up.
+# Discovered by the framework CLI at start-up, which calls `register()` to add
+# this scenario and its conf/ directory.
 [project.entry-points."autoware_carla_scenario.scenarios"]
-autoware_eval_scenarios = "autoware_eval_scenarios:register"
+stop_sign_scenario = "stop_sign_scenario:register"
 
 [build-system]
-requires = ["uv_build>=0.9.7,<0.10.0"]
+requires = ["uv_build>=0.14.0,<0.15.0"]
 build-backend = "uv_build"
 
-[tool.uv.build-backend]
-module-name = ["autoware_eval_scenarios"]
-
 [tool.pytest.ini_options]
+# Declared, and minimal on purpose. pytest walks *up* from the test directory
+# looking for a config file, so a package unpacked inside another project
+# inherits that project's `addopts` -- plugins this package does not install
+# among them, which fails the run before a test is collected. Owning the
+# section makes this package its own rootdir wherever it is put.
 testpaths = ["tests"]
+# A parametrization whose cases are computed (a glob, say) and come out empty
+# fails at collection instead of being skipped, so a check cannot silently
+# stop running.
+empty_parameter_set_mark = "fail_at_collect"
+
+[tool.uv.build-backend]
+# The document and the Hydra config sit inside the module rather than beside
+# it, so the backend ships them in the wheel along with the Python files. An
+# installed scenario that left them behind would have no scenario in it.
+module-name = ["stop_sign_scenario"]
+
+[tool.uv]
+# The uv that produced uv.lock. Resolving with a different uv can produce a
+# different lock, so the version that generated this package is required.
+required-version = "==0.14.0"
+# Where uv.lock must install: Linux on the machines the framework's CARLA
+# client ships for, under each interpreter requires-python admits -- the ones
+# the wheelhouse is built for. uv then only locks a version that has a wheel or
+# a source distribution for every one of them, so a release published for some
+# interpreters only is passed over rather than locked.
+required-environments = [
+    "sys_platform == 'linux' and platform_machine == 'x86_64' and python_version == '3.10'",
+    "sys_platform == 'linux' and platform_machine == 'x86_64' and python_version == '3.11'",
+    "sys_platform == 'linux' and platform_machine == 'x86_64' and python_version == '3.12'",
+    "sys_platform == 'linux' and platform_machine == 'x86_64' and python_version == '3.13'",
+    "sys_platform == 'linux' and platform_machine == 'x86_64' and python_version == '3.14'",
+    "sys_platform == 'linux' and platform_machine == 'aarch64' and python_version == '3.10'",
+    "sys_platform == 'linux' and platform_machine == 'aarch64' and python_version == '3.11'",
+    "sys_platform == 'linux' and platform_machine == 'aarch64' and python_version == '3.12'",
+    "sys_platform == 'linux' and platform_machine == 'aarch64' and python_version == '3.13'",
+    "sys_platform == 'linux' and platform_machine == 'aarch64' and python_version == '3.14'",
+]

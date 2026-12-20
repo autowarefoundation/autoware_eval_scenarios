@@ -1,0 +1,37 @@
+# @package _global_
+scenario:
+  name: stop_sign
+  timeout_seconds: null
+  params:
+    initial_speed_kmh: null
+    spawn_s: null
+  case_tags: []
+map:
+  name: Town10HD_Opt
+  source: git+https://huggingface.co/datasets/AutowareFoundation/carla-ue5-maps@5058c6683a1077a99aa5fdca5e6ecff9d71fcfb1#autoware_maps/Town10HD_Opt
+  no_3d_model_lanelet_ids: []
+ego:
+  vehicle_type: ${scenario_document:'stop_sign',ego.vehicle_type}
+  initial_speed_kmh: ${scenario_document:'stop_sign',ego.initial_speed_kmh,${scenario.params}}
+  spawn_lanelet_id: ${scenario_document:'stop_sign',ego.spawn.lanelet_id}
+  spawn_s: ${scenario_document:'stop_sign',ego.spawn.s.value,${scenario.params}}
+  spawn_t: ${scenario_document:'stop_sign',ego.spawn.t}
+  spawn_heading: ${scenario_document:'stop_sign',ego.spawn.heading}
+  entity: ${scenario_document:'stop_sign',ego.driven_by}
+  goal_lanelet_id: ${scenario_document:'stop_sign',ego.goal.lanelet_id}
+  goal_s: ${scenario_document:'stop_sign',ego.goal.s}
+sweep:
+  constraints:
+    scenario.params.initial_speed_kmh:
+    - type: values
+      values:
+      - 0.0
+      - 15.0
+    scenario.params.spawn_s:
+    - type: values
+      values:
+      - 29.0
+      - 39.0
+  defaults:
+    scenario.params.initial_speed_kmh: 0.0
+    scenario.params.spawn_s: 39.0

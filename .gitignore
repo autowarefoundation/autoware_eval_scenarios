@@ -1,5 +1,8 @@
+# uv.lock is intentionally tracked: it is what makes this package
+# reproducible. Everything below is build output.
+.venv/
 __pycache__/
 *.egg-info/
-.venv/
 dist/
 outputs/
+multirun/

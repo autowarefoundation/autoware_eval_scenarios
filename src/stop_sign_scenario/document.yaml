@@ -1,0 +1,113 @@
+version: 1
+id: stop_sign
+title: Stop sign
+description: Stop at a stop line no traffic light governs, then go on. On Town10HD_Opt, short of the stop
+  sign's line at the end of lanelet 3095, straight across the junction (lanelet 5164) to lanelet 2924.
+  Passes once the ego has stopped with its front bumper within 5 m of the line for 0.3 s and then reached
+  3 km/h; fails on the timeout. The sweep runs it from a standstill and from 15 km/h, 15 m and 25 m short
+  of the line.
+timeout_seconds: 25.0
+map:
+  group: town10hd_opt
+  name: Town10HD_Opt
+  source: git+https://huggingface.co/datasets/AutowareFoundation/carla-ue5-maps@5058c6683a1077a99aa5fdca5e6ecff9d71fcfb1#autoware_maps/Town10HD_Opt
+  directory: null
+  xodr_path: null
+  lanelet2_path: null
+  no_3d_model_lanelet_ids: []
+  signal_groups: []
+  traffic_signal_controllers: []
+entities:
+- id: ego
+  kind: ego
+  title: Ego
+  vehicle_type: vehicle.lincoln.mkz
+  size: null
+  initial_speed_kmh: ${initial_speed_kmh}
+  spawn:
+    mode: fixed
+    constraints: []
+    binding: null
+    lanelet_id: 3095
+    s:
+      mode: fixed
+      value: ${spawn_s}
+      binding: null
+    t: 0.0
+    heading: 0.0
+    hidden: false
+  driven_by: autoware
+  goal:
+    mode: fixed
+    constraints: []
+    binding: null
+    lanelet_id: 2924
+    s: 0.0
+actions: []
+assertions:
+  pass:
+  - id: p_bda6b63a
+    type: all
+    params: {}
+    children:
+    - id: p_a3ba1880
+      type: sticky
+      params: {}
+      children:
+      - id: p_17225d29
+        type: temporary_stop_at_stop_lines
+        params:
+          entity: ego
+          from_lanelet: 3095
+          depth: 1
+          s_margin: 5.0
+          stop_duration: 0.3
+          speed_threshold: 0.1
+          reference_point: front_bumper
+        children: []
+        searches: {}
+      searches: {}
+    - id: p_85e06568
+      type: speed
+      params:
+        entity: ego
+        rule: greater_than_or_equal
+        value: 0.8333333333
+      children: []
+      searches: {}
+    searches: {}
+  fail:
+  - id: p_500e590e
+    type: timeout
+    params:
+      timeout_seconds: 25.0
+    children: []
+    searches: {}
+parameters:
+- name: initial_speed_kmh
+  default: 0.0
+  unit: km/h
+  description: The ego's speed at the spawn.
+  min: 0.0
+  max: null
+- name: spawn_s
+  default: 39.0
+  unit: m
+  description: Where the ego starts along lanelet 3095 (54 m long; its stop line is at the end).
+  min: 0.0
+  max: 54.0
+sweep:
+  constraints:
+    initial_speed_kmh:
+    - type: values
+      values:
+      - 0.0
+      - 15.0
+    spawn_s:
+    - type: values
+      values:
+      - 29.0
+      - 39.0
+ui:
+  actor_order: []
+  nodes: {}

@@ -1,0 +1,56 @@
+"""Tests that run without a CARLA server.
+
+They cover the part of the package that can go wrong on its own -- the document
+parsing and compiling against the pinned framework.  Anything that needs a
+simulator belongs in an integration run, not here, so that
+``uv run pytest`` stays a useful check on any machine.
+"""
+
+from __future__ import annotations
+
+from autoware_carla_scenario.authoring.compiler import compile_document
+from autoware_carla_scenario.authoring.validator import validate_document
+
+import stop_sign_scenario
+from stop_sign_scenario.scenario import document_path, load_document
+
+
+def test_document_loads() -> None:
+    """The document ships *inside* the package -- in the wheel -- and parses."""
+    assert document_path().is_file()
+    document = load_document()
+    assert document.id == "stop_sign"
+    assert document.entities, "the scenario has no entities"
+    assert document_path().is_relative_to(stop_sign_scenario.PACKAGE_DIR)
+
+
+def test_document_validates() -> None:
+    """The document has no blocking validation errors."""
+    report = validate_document(load_document())
+    assert report.ok, [f"{i.path}: {i.message}" for i in report.errors]
+
+
+def test_scenario_compiles() -> None:
+    """The document compiles to the framework's actions and conditions."""
+    compiled = compile_document(load_document())
+    assert compiled.ego is not None
+    # An action left out (`enabled: false`, or its entity disabled) is listed
+    # in `disabled_actions`; the two together are every action authored.
+    assert len(compiled.actions) + len(compiled.disabled_actions) == 0
+    assert len(compiled.pass_conditions) == 1
+    assert len(compiled.fail_conditions) == 1
+
+
+def test_package_registers_its_conf_dir() -> None:
+    """``register()`` makes the scenario selectable by name."""
+    from autoware_carla_scenario import (
+        get_conf_dirs,
+        get_scenario_builder,
+        get_scenario_document,
+    )
+
+    stop_sign_scenario.register()
+    assert get_scenario_builder("stop_sign") is not None
+    document = get_scenario_document("stop_sign")
+    assert document is not None and document.id == "stop_sign"
+    assert stop_sign_scenario.CONF_DIR in get_conf_dirs()

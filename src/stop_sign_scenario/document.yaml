@@ -10,7 +10,7 @@ timeout_seconds: 25.0
 map:
   group: town10hd_opt
   name: Town10HD_Opt
-  source: git+https://huggingface.co/datasets/AutowareFoundation/carla-ue5-maps@5058c6683a1077a99aa5fdca5e6ecff9d71fcfb1#autoware_maps/Town10HD_Opt
+  source: git+https://huggingface.co/datasets/AutowareFoundation/carla-ue5-maps@c834d5cbcefee0bdf6d7cb3694a2cbb3cab512f6#autoware_maps/Town10HD_Opt
   directory: null
   xodr_path: null
   lanelet2_path: null

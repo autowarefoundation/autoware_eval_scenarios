@@ -11,7 +11,7 @@ runtime:
 wheelhouse:
   directory: stop_sign_scenario_wheelhouse
   install: pip install --no-index --find-links stop_sign_scenario_wheelhouse stop-sign-scenario
-  wheels: 125
+  wheels: 96
   python:
   - '3.10'
   - '3.11'
@@ -20,14 +20,14 @@ wheelhouse:
   - '3.14'
 autoware_carla_scenario:
   source: version
-  version: 34.26.0
+  version: 36.6.2
 dependencies:
   autoware-carla-scenario:
     source: version
-    version: 34.26.0
+    version: 36.6.2
 generated_by:
-  editor_version: 34.26.0
-  generated_at: '2026-12-20T04:00:33+00:00'
+  editor_version: 36.6.2
+  generated_at: '2026-12-24T03:44:15+00:00'
 files:
   document: src/stop_sign_scenario/document.yaml
   hydra_config: src/stop_sign_scenario/conf/scenario/stop_sign.yaml

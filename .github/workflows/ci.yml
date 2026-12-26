@@ -10,18 +10,23 @@ permissions:
 
 jobs:
   test:
-    name: test (${{ matrix.python-version }})
+    name: test (${{ matrix.python-version }}${{ matrix.package != '.' && format(', {0}', matrix.package) || '' }})
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
         # The floor and the ceiling of requires-python.
         python-version: ["3.10", "3.14"]
+        package: [".", logical_stop_sign_scenario]
+    defaults:
+      run:
+        working-directory: ${{ matrix.package }}
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v10.3.3
         with:
           python-version: ${{ matrix.python-version }}
+          working-directory: ${{ matrix.package }}
       - name: Install
         run: uv sync --locked
       - name: Test

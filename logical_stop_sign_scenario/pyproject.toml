@@ -1,0 +1,61 @@
+[project]
+name = "logical-stop-sign-scenario"
+version = "0.1.0"
+description = "Stop at a stop line no traffic light governs, then go on across the junction, from each of the grid's distances and speeds, on every route of the map with such a line. Passes when every case has run and passed."
+# Matches the framework's own requirement -- the interpreters its CI tests --
+# so a scenario package cannot be looser than the framework it runs on. The
+# wheelhouse is resolved for each of them.
+requires-python = ">=3.10, <3.15"
+dependencies = [
+    # Pinned to an exact release: a scenario package is only reproducible if the framework underneath it cannot move.
+    "autoware-carla-scenario==36.6.2",
+]
+
+# Discovered by the framework CLI at start-up, which calls `register()` to add
+# this scenario and its conf/ directory.
+[project.entry-points."autoware_carla_scenario.scenarios"]
+logical_stop_sign_scenario = "logical_stop_sign_scenario:register"
+
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15.0"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+# Declared, and minimal on purpose. pytest walks *up* from the test directory
+# looking for a config file, so a package unpacked inside another project
+# inherits that project's `addopts` -- plugins this package does not install
+# among them, which fails the run before a test is collected. Owning the
+# section makes this package its own rootdir wherever it is put.
+testpaths = ["tests"]
+# A parametrization whose cases are computed (a glob, say) and come out empty
+# fails at collection instead of being skipped, so a check cannot silently
+# stop running.
+empty_parameter_set_mark = "fail_at_collect"
+
+[tool.uv.build-backend]
+# The document and the Hydra config sit inside the module rather than beside
+# it, so the backend ships them in the wheel along with the Python files. An
+# installed scenario that left them behind would have no scenario in it.
+module-name = ["logical_stop_sign_scenario"]
+
+[tool.uv]
+# The uv that produced uv.lock. Resolving with a different uv can produce a
+# different lock, so the version that generated this package is required.
+required-version = "==0.14.0"
+# Where uv.lock must install: Linux on the machines the framework's CARLA
+# client ships for, under each interpreter requires-python admits -- the ones
+# the wheelhouse is built for. uv then only locks a version that has a wheel or
+# a source distribution for every one of them, so a release published for some
+# interpreters only is passed over rather than locked.
+required-environments = [
+    "sys_platform == 'linux' and platform_machine == 'x86_64' and python_version == '3.10'",
+    "sys_platform == 'linux' and platform_machine == 'x86_64' and python_version == '3.11'",
+    "sys_platform == 'linux' and platform_machine == 'x86_64' and python_version == '3.12'",
+    "sys_platform == 'linux' and platform_machine == 'x86_64' and python_version == '3.13'",
+    "sys_platform == 'linux' and platform_machine == 'x86_64' and python_version == '3.14'",
+    "sys_platform == 'linux' and platform_machine == 'aarch64' and python_version == '3.10'",
+    "sys_platform == 'linux' and platform_machine == 'aarch64' and python_version == '3.11'",
+    "sys_platform == 'linux' and platform_machine == 'aarch64' and python_version == '3.12'",
+    "sys_platform == 'linux' and platform_machine == 'aarch64' and python_version == '3.13'",
+    "sys_platform == 'linux' and platform_machine == 'aarch64' and python_version == '3.14'",
+]

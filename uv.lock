@@ -102,11 +102,12 @@ wheels = [
 
 [[package]]
 name = "autoware-carla-scenario"
-version = "36.6.2"
+version = "36.8.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "carla-driver-interface" },
     { name = "grpcio", marker = "sys_platform != 'emscripten'" },
+    { name = "hilspy", marker = "sys_platform != 'emscripten'" },
     { name = "hydra-core" },
     { name = "jinja2" },
     { name = "lxml" },
@@ -116,10 +117,11 @@ dependencies = [
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
     { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "omegaconf" },
-    { name = "opencv-python-headless", marker = "sys_platform != 'emscripten'" },
     { name = "openodd-py" },
     { name = "orjson" },
     { name = "packaging" },
+    { name = "pillow", version = "12.3.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "pillow", version = "13.0.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "protobuf" },
     { name = "pydantic" },
     { name = "pytest" },
@@ -138,9 +140,9 @@ dependencies = [
     { name = "typesafe-carla", marker = "(platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'" },
     { name = "z3-solver" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/75/a1/752d659ce30ce5d506fddeccb83d5c2d1cead791a00d0fe919944ae65710/autoware_carla_scenario-36.6.2.tar.gz", hash = "sha256:72defdd77b439877c5d0d519cde1f04e8866e8541b27d7bf0025698de7ddd707", size = 2949802, upload-time = "2026-12-24T03:41:58.554Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/55/fd/3479bf6d0f09d7e9824e9a09c7db4943f4924831cb762251abc529453df2/autoware_carla_scenario-36.8.0.tar.gz", hash = "sha256:4ccac91ed901370cf580a3b769ec874653e073896f143d76c9aebad963b557d0", size = 2980855, upload-time = "2026-12-26T12:05:00.363Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/44/ae/7bbc384c91067a1b553fe4f9c20184b4240db28e9d037c66f6af5e2aa820/autoware_carla_scenario-36.6.2-py3-none-any.whl", hash = "sha256:22ec90e76c7e8c1c630e994afaec45aa8100b3b314c1b0b5af5e308d74dd5633", size = 3328172, upload-time = "2026-12-24T03:41:56.389Z" },
+    { url = "https://files.pythonhosted.org/packages/14/4c/a75017726fdaa0737d73f941d05d9778c81585961a981144fc71064b1c0c/autoware_carla_scenario-36.8.0-py3-none-any.whl", hash = "sha256:c82b729d656b03266898b893c5b1c50619e1c258eca44beb9e27f17b313f053d", size = 3360105, upload-time = "2026-12-26T12:04:58.7Z" },
 ]
 
 [[package]]
@@ -253,6 +255,19 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/24/ad/a743c2cdcf3dc53084a1de3cf77f5f007e16408ba05d867185c49020512e/grpcio-1.86.1-cp314-cp314-musllinux_1_2_x86_64.whl", hash = "sha256:ee4ae29864ef840cccb3377076cc62e1abe5966c5d8b50fd298a121afc1964ac", size = 8318223, upload-time = "2026-12-14T19:07:09.008Z" },
     { url = "https://files.pythonhosted.org/packages/d5/37/3aebfb7745b013ee5d26605b3ca65990bdd3157f30b7342c7280a118d336/grpcio-1.86.1-cp314-cp314-win32.whl", hash = "sha256:b86c00e0a54553d8d1a20de203f5773126525f6b9a5f675e00eb3e06f450c9c1", size = 4634260, upload-time = "2026-12-14T19:07:11.072Z" },
     { url = "https://files.pythonhosted.org/packages/9d/9e/2b761b8797fece6f095f4bd89651457862c58973a6f83a8d78aa38ba9174/grpcio-1.86.1-cp314-cp314-win_amd64.whl", hash = "sha256:42b3c37780f99d3f4345ed86215877accf5d2e1bba66c2a771ac87fdfb8b08cc", size = 5519587, upload-time = "2026-12-14T19:07:13.252Z" },
+]
+
+[[package]]
+name = "hilspy"
+version = "0.19.5"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/50/47/fd40f0bb4d7d36b26c20f5ea26d899f6917c0392532a86686247ca221375/hilspy-0.19.5.tar.gz", hash = "sha256:6e347632ecdbbada9e9ad0c2c203c691f878bf6b1b9a44c53354518a7b42a22f", size = 360211, upload-time = "2026-12-25T20:44:04.69Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/5c/fe/439046429aa6a01c35c0891a1ee7e9e3fa42764b8ca3ddc5a0264d32579b/hilspy-0.19.5-cp310-abi3-macosx_10_12_x86_64.whl", hash = "sha256:0a67b00475ec800a4d11e78b2ebb90cca524676b1b93ca6083250b37689b0056", size = 3571956, upload-time = "2026-12-25T20:43:54.227Z" },
+    { url = "https://files.pythonhosted.org/packages/d3/6f/06cee187c18baf84402d47d97fd486fcb009c72b87ad0752efd79bf6661e/hilspy-0.19.5-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:f3e2a3fdb6439161b1b50fd658d20e7a1d999aa2865733dbb480e1d3680a7916", size = 3413157, upload-time = "2026-12-25T20:43:56.651Z" },
+    { url = "https://files.pythonhosted.org/packages/fd/17/01e823f6e4491c6ed52b647087cb629342d5423c9e202d0fadec6b4cd130/hilspy-0.19.5-cp310-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:a03fe497902be760a07cbc237e0054bc307cdfe56a42c85c1bad7fcd5d6491f7", size = 4005487, upload-time = "2026-12-25T20:43:58.75Z" },
+    { url = "https://files.pythonhosted.org/packages/ac/cc/211ab9b999dbc6b08d4709b242cdbb077915e2f3437ee2f29586b899e43e/hilspy-0.19.5-cp310-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:38d2f63f03aefc211046b24a5ac5115d9dddef41f9cc89edd4e4bdf26f541a27", size = 4122074, upload-time = "2026-12-25T20:44:01.042Z" },
+    { url = "https://files.pythonhosted.org/packages/d8/18/db5b2e04a46c4d407b17b7999b944d4e09b7d86394960defef02204f3a38/hilspy-0.19.5-cp310-abi3-win_amd64.whl", hash = "sha256:1c92ad7170d977f98cb5149b9e82b1660961c62964b534093e2a367d74545812", size = 3672941, upload-time = "2026-12-25T20:44:03.108Z" },
 ]
 
 [[package]]
@@ -909,28 +924,6 @@ wheels = [
 ]
 
 [[package]]
-name = "opencv-python-headless"
-version = "5.1.0.95"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
-    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/6b/51/33b8c7255f3bdd920d6238aa478faf1e2136d5a51f17d826c13902ca7195/opencv_python_headless-5.1.0.95.tar.gz", hash = "sha256:9002add14b121b9a0d64dcaff48e5cac69a7987efcf2847f7db075c2d3b9633b", size = 83423991, upload-time = "2026-11-17T18:19:14.93Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/a7/76/95bb6ecdb317bf839fc653d26055df7355b9290876ffebc0a8a68f0c8740/opencv_python_headless-5.1.0.95-cp37-abi3-macosx_15_0_arm64.whl", hash = "sha256:512f5c704eeedd0c550cf2daca42e4312f6d30bb047680f1563c661eb9ee7e82", size = 25824488, upload-time = "2026-11-17T17:40:36.008Z" },
-    { url = "https://files.pythonhosted.org/packages/e7/ba/e4773fad5195bbb33e4acbec6710315e90b487c23d101f8b886d8341ed7c/opencv_python_headless-5.1.0.95-cp37-abi3-macosx_15_0_x86_64.whl", hash = "sha256:1193ffb8a60d0496dbac652f052791dc0f0da6a298e215c93d1d8c9dd67b89e9", size = 47012519, upload-time = "2026-11-17T17:40:59.708Z" },
-    { url = "https://files.pythonhosted.org/packages/8c/2a/e42c34358d69a26bd5e88ba9241437c58b78876cf0d13ecc09df9042ed4f/opencv_python_headless-5.1.0.95-cp37-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:58835db7491d6564e816c4fbbedffe72afa3976dc19ccd7439916ec0e534f6c2", size = 35797194, upload-time = "2026-11-17T18:17:12.136Z" },
-    { url = "https://files.pythonhosted.org/packages/37/63/6f18cf6b25aca818c5432317f9c9db3ee87d9f03d576d1e5953910429be3/opencv_python_headless-5.1.0.95-cp37-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:93cc83677f07791a9d3284bb6b9bbf7c2ffcca05aabcee239e68ca4abaf50aa1", size = 57722171, upload-time = "2026-11-17T18:17:22.507Z" },
-    { url = "https://files.pythonhosted.org/packages/26/db/73313673e5c07eb4023c929022e6ef5f7cfd7885f7ea14019b1e1f74540a/opencv_python_headless-5.1.0.95-cp37-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:11d9753e15b8b3c56e6aa765139f722ca19ff26016d43bc81035f5d122731a81", size = 40022516, upload-time = "2026-11-17T18:17:30.669Z" },
-    { url = "https://files.pythonhosted.org/packages/c2/be/cdf44e32b580af6c0e8f237665c538e6a5a37872f865e92e08fb854d5fd9/opencv_python_headless-5.1.0.95-cp37-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:7d387d4a64abe0c737440d38b5a90822f9bbcc10c8ce06a35904d6ecf7a2fb30", size = 63704594, upload-time = "2026-11-17T18:17:50.623Z" },
-    { url = "https://files.pythonhosted.org/packages/a0/fb/2a03c688595f0c1541c31fe5a767072102f7bed82e3122e9348723c347fb/opencv_python_headless-5.1.0.95-cp37-abi3-win32.whl", hash = "sha256:3d57365e8050a968a60095fa78a108f765b094914f5ad863c45ff5cef8844069", size = 37076072, upload-time = "2026-11-17T14:37:37.864Z" },
-    { url = "https://files.pythonhosted.org/packages/26/d1/a52c8d8e1cecf86725930170dfba1c7c1f59674ac8f131e96583aa41433d/opencv_python_headless-5.1.0.95-cp37-abi3-win_amd64.whl", hash = "sha256:2fd11ce2e88feb28869ad5762a31546ce0062e7c55c130c425ccd3918a19e4fa", size = 47789463, upload-time = "2026-11-17T14:37:33.153Z" },
-    { url = "https://files.pythonhosted.org/packages/a5/72/0af4755ec5ea9fd7d478900405193f6e2d895383f26a31875e7fc7d22a12/opencv_python_headless-5.1.0.95-cp37-abi3-win_arm64.whl", hash = "sha256:a508c7c30815ccb5990d15427daf1397e33c850d8aab6efc3a5eaff035bebc80", size = 15631616, upload-time = "2026-11-17T14:37:27.735Z" },
-]
-
-[[package]]
 name = "openodd-py"
 version = "0.49.0"
 source = { registry = "https://pypi.org/simple" }
@@ -1357,11 +1350,11 @@ wheels = [
 
 [[package]]
 name = "python-dotenv"
-version = "1.2.4"
+version = "1.2.5"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/74/26/2fbeedb218a787a5eea551c7532cac4e009f83d689dd2faa0d0353473f86/python_dotenv-1.2.4.tar.gz", hash = "sha256:f0d53e69935a851c0dcc78f3ab7aaccd8cabef0b92382b576b824212902873c0", size = 60824, upload-time = "2026-10-01T05:36:10Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/82/6c/4ad2b1fd498588b670e69dede1e18e9e12674789105b7bf0e373abbd06f2/python_dotenv-1.2.5.tar.gz", hash = "sha256:1167a9181eac99aaee333b23145ef2c9c4f616bb079738aa7f4ccd2bbcaac245", size = 73214, upload-time = "2026-12-26T03:55:13.294Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/60/d1/38f3a3405989a89ac18390803e70c6ad7c7760da4f9b83cbeca0c44a0c72/python_dotenv-1.2.4-py3-none-any.whl", hash = "sha256:42269a8a5b3fd54ffa6f3d84b18abed50064717576b4ecf03dc4a55d8aa04fdc", size = 23266, upload-time = "2026-10-01T05:36:08.633Z" },
+    { url = "https://files.pythonhosted.org/packages/d8/a4/fcf237989bf55cbec89815d0520bc804748ff216537b905b8bc1efa902b6/python_dotenv-1.2.5-py3-none-any.whl", hash = "sha256:073c49d7fb901a4825ab4a42bb8c4b18e1a13b7b920344888a6f40dc1f9ae300", size = 25450, upload-time = "2026-12-26T03:55:11.797Z" },
 ]
 
 [[package]]
@@ -1430,12 +1423,12 @@ wheels = [
 
 [[package]]
 name = "roadgen"
-version = "0.48.0"
+version = "0.67.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/fe/7d/b956fede3d77636054b4b8e261f8d05871153a8b0d9d298f86533d98edde/roadgen-0.48.0.tar.gz", hash = "sha256:fac91e23d59e8643b3d2f6e785699f85d871314761f36a24293c6ee2ae8d50d9", size = 1172050, upload-time = "2026-12-20T14:16:28.191Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/93/d5/878b1f08b73a08141ab07a6f7400fb161a1d745eac33cc0f1eff22fe64d7/roadgen-0.67.0.tar.gz", hash = "sha256:0a8d20b27b74df721ebcaaca16df09efd1bd85a3b1accc25912828fc273d9427", size = 1568860, upload-time = "2026-12-26T09:55:38.935Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/65/a5/2c4648b2e857f8678dcb63bf82771f5c46ed7c9d977e884a54c7e72e9479/roadgen-0.48.0-cp39-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:8186068f71d257d95c07c818eef6df365570c89f2c5c233c48d5c2c4873c8208", size = 5784578, upload-time = "2026-12-20T14:16:24.587Z" },
-    { url = "https://files.pythonhosted.org/packages/e0/0a/47f70bdff7981a6697bd83822a26cf2684d23e2ef524846572e45d32e9f8/roadgen-0.48.0-cp39-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:9f34ff450bee2a7db15092fb86059c7d7379d2e5fe73bd0001572561ba8dc973", size = 6326417, upload-time = "2026-12-20T14:16:26.596Z" },
+    { url = "https://files.pythonhosted.org/packages/86/e9/f1a433806a001d38f9e8b7c6b8125e0f255fa42ee6e627d1f4d22dde272a/roadgen-0.67.0-cp39-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:dd6aa0a1b8d4045387dc15a2b5c62d7270f4612a06997bd23e6f970db7a1c544", size = 7809449, upload-time = "2026-12-26T09:55:34.768Z" },
+    { url = "https://files.pythonhosted.org/packages/6e/19/2a1249b7d59420ca03d94eb03493daed789275f3f3ac3541245c71c2a94e/roadgen-0.67.0-cp39-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:7bee4106d1bf1603c3a205c5c19d4f5cede5544827684dff547b728a45571a96", size = 8433915, upload-time = "2026-12-26T09:55:36.827Z" },
 ]
 
 [[package]]
@@ -1796,7 +1789,7 @@ dependencies = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "autoware-carla-scenario", specifier = "==36.6.2" }]
+requires-dist = [{ name = "autoware-carla-scenario", specifier = "==36.8.0" }]
 
 [[package]]
 name = "t4scene"

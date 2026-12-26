@@ -8,7 +8,7 @@ description = "Stop at a stop line no traffic light governs, then go on. On Town
 requires-python = ">=3.10, <3.15"
 dependencies = [
     # Pinned to an exact release: a scenario package is only reproducible if the framework underneath it cannot move.
-    "autoware-carla-scenario==36.6.2",
+    "autoware-carla-scenario==36.8.0",
 ]
 
 # Discovered by the framework CLI at start-up, which calls `register()` to add

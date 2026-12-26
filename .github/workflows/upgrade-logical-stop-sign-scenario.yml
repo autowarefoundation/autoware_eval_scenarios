@@ -1,0 +1,28 @@
+# upgrade-scenario-package.yml for the package in logical_stop_sign_scenario/. Written by hand: an
+# export only makes the workflow of a package at the repository's root. An upgrade does not move
+# the release this file pins.
+name: Upgrade the logical stop-sign scenario package
+
+on:
+  schedule:
+    - cron: "36 14 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: upgrade-logical-stop-sign-scenario
+  cancel-in-progress: false
+
+jobs:
+  upgrade:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: autowarefoundation/autoware_carla_scenario/.github/actions/upgrade-scenario-package@v36.6.2
+        with:
+          package-path: logical_stop_sign_scenario
+          branch-prefix: scenario-upgrade/logical-stop-sign-
+          token: ${{ secrets.SCENARIO_UPGRADE_TOKEN || github.token }}

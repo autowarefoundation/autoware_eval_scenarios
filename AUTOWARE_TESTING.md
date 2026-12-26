@@ -20,6 +20,29 @@ mini-carla fetches the town's OpenDRIVE from CARLA's content repository
 machine). Run it with `map=stop_sign_map`, the package's own group, or the
 framework's `map=town10hd_opt`, which names the same map.
 
+### The logical scenario
+
+[`logical_stop_sign_scenario/`](logical_stop_sign_scenario) is a second package, written in the same
+way: the stop sign as a *logical* scenario. Its document describes the road (a stop line no traffic
+light governs, then a junction) instead of naming lanelets, and states a `gate`.
+
+| Config                       | What |
+| ---------------------------- | ---- |
+| `scenario=logical_stop_sign` | Every route of the map that matches, from 15 m and 25 m before the line, at 0 and 15 km/h: 8 cases on Town10HD_Opt. A case passes once the ego has stood within 7.5 m before to 2.5 m past the end of the lane before the junction (its centre, so about 5 m before the line with its front bumper) and then gone on 10 m past it; it fails after 25 s |
+| its `gate`                   | Every case has run and passed, and the ego's lateral offset from the route spreads by at most 0.3 m (standard deviation across the runs) |
+| `+planning_test=default`     | A copy of the one above |
+
+Run all of it as a batch and judge the gate:
+
+```bash
+<venv>/bin/python -m autoware_carla_scenario.examples.run --multirun \
+  'scenario=logical_stop_sig[n]' map=logical_stop_sign_map +planning_test=default \
+  driver.policy=<module>:<factory> hydra.sweep.dir=<dir>
+<venv>/bin/scenario-gate <dir>
+```
+
+(A batch is what a pattern makes, so the name is written as one.)
+
 ## Install
 
 ```bash
@@ -54,3 +77,6 @@ Edit `document.yaml` (in the Scenario Editor or by hand) and re-export, or let
 new framework release; it replaces only the files the export generates. The
 hand-written files -- this note, `src/stop_sign_scenario/conf/planning_test/`,
 `tests/test_planning_test.py` and `.github/workflows/ci.yml` -- are kept.
+
+`logical_stop_sign_scenario/` is upgraded on its own, by
+`.github/workflows/upgrade-logical-stop-sign-scenario.yml`.

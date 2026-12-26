@@ -20,14 +20,14 @@ wheelhouse:
   - '3.14'
 autoware_carla_scenario:
   source: version
-  version: 36.6.2
+  version: 36.8.0
 dependencies:
   autoware-carla-scenario:
     source: version
-    version: 36.6.2
+    version: 36.8.0
 generated_by:
-  editor_version: 36.6.2
-  generated_at: '2026-12-24T03:44:15+00:00'
+  editor_version: 36.8.0
+  generated_at: '2026-12-26T12:07:14+00:00'
 files:
   document: src/stop_sign_scenario/document.yaml
   hydra_config: src/stop_sign_scenario/conf/scenario/stop_sign.yaml

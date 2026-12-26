@@ -21,7 +21,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - uses: autowarefoundation/autoware_carla_scenario/.github/actions/upgrade-scenario-package@v36.6.2
+      - uses: autowarefoundation/autoware_carla_scenario/.github/actions/upgrade-scenario-package@v36.8.0
         with:
           package-path: logical_stop_sign_scenario
           branch-prefix: scenario-upgrade/logical-stop-sign-

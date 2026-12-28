@@ -11,7 +11,7 @@ runtime:
 wheelhouse:
   directory: logical_stop_sign_scenario_wheelhouse
   install: pip install --no-index --find-links logical_stop_sign_scenario_wheelhouse logical-stop-sign-scenario
-  wheels: 96
+  wheels: 105
   python:
   - '3.10'
   - '3.11'
@@ -20,14 +20,14 @@ wheelhouse:
   - '3.14'
 autoware_carla_scenario:
   source: version
-  version: 36.8.0
+  version: 37.0.15
 dependencies:
   autoware-carla-scenario:
     source: version
-    version: 36.8.0
+    version: 37.0.15
 generated_by:
-  editor_version: 36.8.0
-  generated_at: '2026-12-26T12:07:14+00:00'
+  editor_version: 37.0.15
+  generated_at: '2026-12-28T23:57:45+00:00'
 files:
   document: src/logical_stop_sign_scenario/document.yaml
   hydra_config: src/logical_stop_sign_scenario/conf/scenario/logical_stop_sign.yaml

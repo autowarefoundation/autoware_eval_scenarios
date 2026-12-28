@@ -39,6 +39,7 @@ def test_scenario_compiles() -> None:
     assert len(compiled.actions) + len(compiled.disabled_actions) == 0
     assert len(compiled.pass_conditions) == 1
     assert len(compiled.fail_conditions) == 1
+    assert len(compiled.invalid_conditions) == 0
 
 
 def test_package_registers_its_conf_dir() -> None:

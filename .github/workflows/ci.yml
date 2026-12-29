@@ -23,6 +23,7 @@ jobs:
           - logical_cut_in_scenario
           - logical_lead_vehicle_scenario
           - logical_pedestrian_dart_out_scenario
+          - logical_red_light_start_scenario
     defaults:
       run:
         working-directory: ${{ matrix.package }}

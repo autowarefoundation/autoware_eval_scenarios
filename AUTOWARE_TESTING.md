@@ -43,6 +43,16 @@ Run all of it as a batch and judge the gate:
 
 (A batch is what a pattern makes, so the name is written as one.)
 
+### More logical scenarios
+
+Each is a package of its own, written in the same way: a road described instead of named, a `gate`
+that wants every case run and passed, and a copy of the `planning_test` overlay. Run one as above,
+with its `scenario=` (its last letter in brackets) and its `map=<scenario>_map`.
+
+| Package | Config | What |
+| ------- | ------ | ---- |
+| [`logical_cut_in_scenario/`](logical_cut_in_scenario) | `scenario=logical_cut_in` | A slower vehicle (20 km/h) in the lane on the ego's left changes into the ego's lane, so close that an ego which holds its 40 km/h hits it as the lane change ends. On every lane of at least 150 m with a lane on its left: 4 cases on Town10HD_Opt. A case passes once the vehicle has been in the ego's lane for 8 s and the ego has kept within 1 m/s of its speed for 2 s; it fails on a collision, on the ego leaving its lane, or after 25 s |
+
 ## Install
 
 ```bash
@@ -78,5 +88,5 @@ new framework release; it replaces only the files the export generates. The
 hand-written files -- this note, `src/stop_sign_scenario/conf/planning_test/`,
 `tests/test_planning_test.py` and `.github/workflows/ci.yml` -- are kept.
 
-`logical_stop_sign_scenario/` is upgraded on its own, by
-`.github/workflows/upgrade-logical-stop-sign-scenario.yml`.
+Each `logical_<name>_scenario/` is upgraded on its own, by its
+`.github/workflows/upgrade-logical-<name>-scenario.yml`.

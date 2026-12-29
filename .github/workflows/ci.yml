@@ -17,7 +17,10 @@ jobs:
       matrix:
         # The floor and the ceiling of requires-python.
         python-version: ["3.10", "3.14"]
-        package: [".", logical_stop_sign_scenario]
+        package:
+          - "."
+          - logical_stop_sign_scenario
+          - logical_cut_in_scenario
     defaults:
       run:
         working-directory: ${{ matrix.package }}

@@ -11,6 +11,8 @@ scenario:
     walk_speed_ms: null
     pedestrian_offset_m: null
     run_up_m: null
+    pedestrian_lateral_speed_max_mps: null
+    pedestrian_decel_max_mps2: null
   case_tags: []
   route:
     index: 0

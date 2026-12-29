@@ -10,6 +10,9 @@ scenario:
     ego_speed_kmh: null
     npc_speed_kmh: null
     ttc_at_start_s: null
+    vehicle_lateral_speed_max_mps: null
+    vehicle_lateral_accel_max_mps2: null
+    vehicle_decel_max_mps2: null
   case_tags: []
   route:
     index: 0

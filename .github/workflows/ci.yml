@@ -21,6 +21,7 @@ jobs:
           - "."
           - logical_stop_sign_scenario
           - logical_cut_in_scenario
+          - logical_lead_vehicle_scenario
     defaults:
       run:
         working-directory: ${{ matrix.package }}

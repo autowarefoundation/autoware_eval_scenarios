@@ -52,6 +52,7 @@ with its `scenario=` (its last letter in brackets) and its `map=<scenario>_map`.
 | Package | Config | What |
 | ------- | ------ | ---- |
 | [`logical_cut_in_scenario/`](logical_cut_in_scenario) | `scenario=logical_cut_in` | A slower vehicle (20 km/h) in the lane on the ego's left changes into the ego's lane, so close that an ego which holds its 40 km/h hits it as the lane change ends. On every lane of at least 150 m with a lane on its left: 4 cases on Town10HD_Opt. A case passes once the vehicle has been in the ego's lane for 8 s and the ego has kept within 1 m/s of its speed for 2 s; it fails on a collision, on the ego leaving its lane, or after 25 s |
+| [`logical_lead_vehicle_scenario/`](logical_lead_vehicle_scenario) | `scenario=logical_lead_vehicle` | A slower vehicle (20 km/h) drives ahead of the ego (40 km/h) in its lane, 6 s from being hit by an ego that does not brake. On every lane of at least 150 m with no lane between it and the opposing traffic: 4 cases on Town10HD_Opt. (No lane of that length on this map has none on either side: there may be one on the kerb side, and an ego that moves into it fails.) A case passes once the ego has kept within 1 m/s of the vehicle's speed for 3 s; it fails on a collision, on the ego leaving its lane, or after 30 s |
 
 ## Install
 

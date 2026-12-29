@@ -48,6 +48,7 @@ sweep:
       stop_line: 'yes'
       traffic_light_stop_line: any
       private: any
+      crosswalk: any
     - kind: junction
       turn: any
       traffic_light: 'no'
@@ -84,6 +85,7 @@ sweep:
       stop_line: any
       traffic_light_stop_line: any
       private: any
+      crosswalk: any
     ego_spawn_s: 0.0
     ego_goal: true
     ego_goal_margin: 0.0

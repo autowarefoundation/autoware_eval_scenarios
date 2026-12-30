@@ -20,14 +20,14 @@ wheelhouse:
   - '3.14'
 autoware_carla_scenario:
   source: version
-  version: 37.3.0
+  version: 37.3.11
 dependencies:
   autoware-carla-scenario:
     source: version
-    version: 37.3.0
+    version: 37.3.11
 generated_by:
-  editor_version: 37.3.0
-  generated_at: '2026-12-29T20:05:46+00:00'
+  editor_version: 37.3.11
+  generated_at: '2026-12-30T09:29:42+00:00'
 files:
   document: src/pedestrian_step_out_scenario/document.yaml
   hydra_config: src/pedestrian_step_out_scenario/conf/scenario/pedestrian_step_out.yaml

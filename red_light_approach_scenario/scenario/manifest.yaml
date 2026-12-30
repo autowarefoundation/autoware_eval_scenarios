@@ -20,14 +20,14 @@ wheelhouse:
   - '3.14'
 autoware_carla_scenario:
   source: version
-  version: 37.3.0
+  version: 37.3.11
 dependencies:
   autoware-carla-scenario:
     source: version
-    version: 37.3.0
+    version: 37.3.11
 generated_by:
-  editor_version: 37.3.0
-  generated_at: '2026-12-29T20:06:13+00:00'
+  editor_version: 37.3.11
+  generated_at: '2026-12-30T09:30:18+00:00'
 files:
   document: src/red_light_approach_scenario/document.yaml
   hydra_config: src/red_light_approach_scenario/conf/scenario/red_light_approach.yaml

@@ -1,15 +1,19 @@
 # Running the stop-sign scenario from autoware_testing
 
-`README.md` is generated (`scenario-document export`, and rewritten by every
-upgrade); this note is not. Autoware's planner packages run the scenario in
-closed loop through `autoware_testing`'s `add_planning_scenario_test()`
+Each package's own `README.md` is generated (`scenario-document export`, and
+rewritten by every upgrade); this note is not. Autoware's planner packages run
+the scenario in closed loop through `autoware_testing`'s `add_planning_scenario_test()`
 (autoware_core, `testing/autoware_testing`).
 
 ## What is here
 
+### The concrete scenario
+
+The package in [`stop_sign_scenario/`](stop_sign_scenario):
+
 | Config                     | What |
 | -------------------------- | ---- |
-| `scenario=stop_sign`       | On Town10HD_Opt: stop at a stop sign's line (end of lanelet 3095), then pull away straight across the junction (lanelet 5164) to lanelet 2924. Passes once the ego has stopped with its front bumper within 5 m of the line for 0.3 s and then reached 3 km/h; fails after 25 s. Written as a ScenarioDocument, [`src/stop_sign_scenario/document.yaml`](src/stop_sign_scenario/document.yaml) |
+| `scenario=stop_sign`       | On Town10HD_Opt: stop at a stop sign's line (end of lanelet 3095), then pull away straight across the junction (lanelet 5164) to lanelet 2924. Passes once the ego has stopped with its front bumper within 5 m of the line for 0.3 s and then reached 3 km/h; fails after 25 s. Written as a ScenarioDocument, [`stop_sign_scenario/src/stop_sign_scenario/document.yaml`](stop_sign_scenario/src/stop_sign_scenario/document.yaml) |
 | its sweep (`--multirun`)   | The same over a grid: initial speed 0 and 15 km/h, starting 25 m and 15 m before the line (`spawn_s` 29 and 39), one case per combination |
 | `+planning_test=default`   | What a planner test runs on: mini-carla, the ego as a `carla_driver` with an in-process (`direct`) policy, no cameras, the `time_indexed` follower, and the route the planner is given (`driver.route_horizon_m: 70`) |
 
@@ -91,10 +95,10 @@ The sweep: add `--multirun`.
 ## Editing and upgrading
 
 Edit `document.yaml` (in the Scenario Editor or by hand) and re-export, or let
-`.github/workflows/upgrade-scenario-package.yml` open a pull request for each
+`.github/workflows/upgrade-stop-sign-scenario.yml` open a pull request for each
 new framework release; it replaces only the files the export generates. The
-hand-written files -- this note, `src/stop_sign_scenario/conf/planning_test/`,
-`tests/test_planning_test.py` and `.github/workflows/ci.yml` -- are kept.
+hand-written files -- this note, `conf/planning_test/` and
+`tests/test_planning_test.py` in the package, and `.github/workflows/ci.yml` -- are kept.
 
 Each `logical_<name>_scenario/` is upgraded on its own, by its
 `.github/workflows/upgrade-logical-<name>-scenario.yml`.

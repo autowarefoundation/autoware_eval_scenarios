@@ -1,0 +1,54 @@
+format_version: 4
+scenario:
+  id: red_light_start
+  title: Waiting at a red light, at any junction that has one
+  document_version: 1
+  package: red-light-start-scenario
+runtime:
+  python: 3.14.11
+  uv: 0.14.0
+  requires_python: '>=3.10, <3.15'
+wheelhouse:
+  directory: red_light_start_scenario_wheelhouse
+  install: pip install --no-index --find-links red_light_start_scenario_wheelhouse red-light-start-scenario
+  wheels: 105
+  python:
+  - '3.10'
+  - '3.11'
+  - '3.12'
+  - '3.13'
+  - '3.14'
+autoware_carla_scenario:
+  source: version
+  version: 37.3.0
+dependencies:
+  autoware-carla-scenario:
+    source: version
+    version: 37.3.0
+generated_by:
+  editor_version: 37.3.0
+  generated_at: '2026-12-29T20:06:12+00:00'
+files:
+  document: src/red_light_start_scenario/document.yaml
+  hydra_config: src/red_light_start_scenario/conf/scenario/red_light_start.yaml
+  manifest: scenario/manifest.yaml
+  lockfile: uv.lock
+  python_version: .python-version
+  map_config: src/red_light_start_scenario/conf/map/red_light_start_map.yaml
+generated:
+- .gitignore
+- .python-version
+- README.md
+- pyproject.toml
+- scenario/manifest.yaml
+- src/red_light_start_scenario/__init__.py
+- src/red_light_start_scenario/conf/map/red_light_start_map.yaml
+- src/red_light_start_scenario/conf/scenario/red_light_start.yaml
+- src/red_light_start_scenario/document.yaml
+- src/red_light_start_scenario/py.typed
+- src/red_light_start_scenario/scenario.py
+- tests/test_package.py
+- uv.lock
+upgrade_workflow: false
+repository: https://github.com/autowarefoundation/autoware_eval_scenarios/tree/HEAD/red_light_start_scenario
+notes: []

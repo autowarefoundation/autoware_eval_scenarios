@@ -121,7 +121,7 @@ wheels = [
 
 [[package]]
 name = "autoware-carla-scenario"
-version = "37.3.11"
+version = "37.4.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "carla-driver-interface" },
@@ -160,9 +160,9 @@ dependencies = [
     { name = "typesafe-carla", marker = "(platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'" },
     { name = "z3-solver" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/3a/b4/eded5490df1d1723f95a67474c5228176c5222b0a4c7394610de946ec95d/autoware_carla_scenario-37.3.11.tar.gz", hash = "sha256:81e9be924777f4ee49fe68bc4f4102a89a17decbfa8cb51b3da8889ea281495e", size = 3085315, upload-time = "2026-12-30T09:27:02.723Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/e1/22/c1780dda5eeecf28cffb2c46ad14f0774c3007c9f0b2a8d060e7828c1f7b/autoware_carla_scenario-37.4.0.tar.gz", hash = "sha256:fc6d5680de76fdc8a320c1b85431d9f44ae057fe978466e2e94f36576b29f92c", size = 3091498, upload-time = "2026-12-30T11:06:51.594Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/0f/96/7e0f03f0089e38b5cbda3abc7fc1bc4c73dacd8dc19a9e90cdb125360e10/autoware_carla_scenario-37.3.11-py3-none-any.whl", hash = "sha256:3e7a3553bddf4f8f3c3e32d576d081bbb066e300034e9a2e20ed79855d1372df", size = 3469075, upload-time = "2026-12-30T09:26:59.762Z" },
+    { url = "https://files.pythonhosted.org/packages/9f/d6/c5875cfc8faf52d1ac521e586cce6ac9bc1407312f85d9d71900653d0225/autoware_carla_scenario-37.4.0-py3-none-any.whl", hash = "sha256:ecd716083dfc27e12053aa395d6f455329fd6219a9cc7ad136123ec8bea26165", size = 3476990, upload-time = "2026-12-30T11:06:48.704Z" },
 ]
 
 [[package]]
@@ -1984,7 +1984,7 @@ dependencies = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "autoware-carla-scenario", specifier = "==37.3.11" }]
+requires-dist = [{ name = "autoware-carla-scenario", specifier = "==37.4.0" }]
 
 [[package]]
 name = "t4scene"

@@ -19,7 +19,6 @@ jobs:
         python-version: ["3.10", "3.14"]
         package:
           - stop_sign_scenario
-          - logical_stop_sign_scenario
           - logical_cut_in_scenario
           - logical_lead_vehicle_scenario
           - logical_pedestrian_dart_out_scenario

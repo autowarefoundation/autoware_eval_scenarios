@@ -1,7 +1,7 @@
 format_version: 4
 scenario:
   id: stop_sign
-  title: Stop sign
+  title: Stop sign, on any road that has one
   document_version: 1
   package: stop-sign-scenario
 runtime:
@@ -27,7 +27,7 @@ dependencies:
     version: 37.3.0
 generated_by:
   editor_version: 37.3.1
-  generated_at: '2026-12-30T03:12:35+00:00'
+  generated_at: '2026-12-30T05:50:35+00:00'
 files:
   document: src/stop_sign_scenario/document.yaml
   hydra_config: src/stop_sign_scenario/conf/scenario/stop_sign.yaml

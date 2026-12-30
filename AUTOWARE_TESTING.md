@@ -1,21 +1,24 @@
-# Running the stop-sign scenario from autoware_testing
+# Running the scenarios from autoware_testing
 
 Each package's own `README.md` is generated (`scenario-document export`, and
 rewritten by every upgrade); this note is not. Autoware's planner packages run
-the scenario in closed loop through `autoware_testing`'s `add_planning_scenario_test()`
+the scenarios in closed loop through `autoware_testing`'s `add_planning_scenario_test()`
 (autoware_core, `testing/autoware_testing`).
 
 ## What is here
 
-### The concrete scenario
+### The stop sign
 
-The package in [`stop_sign_scenario/`](stop_sign_scenario):
+[`stop_sign_scenario/`](stop_sign_scenario) is a *logical* scenario: its document
+([`document.yaml`](stop_sign_scenario/src/stop_sign_scenario/document.yaml)) describes
+the road (a stop line no traffic light governs, then a junction) instead of naming lanelets, and
+states a `gate`.
 
-| Config                     | What |
-| -------------------------- | ---- |
-| `scenario=stop_sign`       | On Town10HD_Opt: stop at a stop sign's line (end of lanelet 3095), then pull away straight across the junction (lanelet 5164) to lanelet 2924. Passes once the ego has stopped with its front bumper within 5 m of the line for 0.3 s and then reached 3 km/h; fails after 25 s. Written as a ScenarioDocument, [`stop_sign_scenario/src/stop_sign_scenario/document.yaml`](stop_sign_scenario/src/stop_sign_scenario/document.yaml) |
-| its sweep (`--multirun`)   | The same over a grid: initial speed 0 and 15 km/h, starting 25 m and 15 m before the line (`spawn_s` 29 and 39), one case per combination |
-| `+planning_test=default`   | What a planner test runs on: mini-carla, the ego as a `carla_driver` with an in-process (`direct`) policy, no cameras, the `time_indexed` follower, and the route the planner is given (`driver.route_horizon_m: 70`) |
+| Config                       | What |
+| ---------------------------- | ---- |
+| `scenario=stop_sign`         | Every route of the map that matches, from 15 m and 25 m before the end of the lane, at 0 and 15 km/h: 8 cases on Town10HD_Opt. A case passes once the ego has stood for 0.3 s with its front bumper within 5 m of the stop line, and is then 10 m past the end of the lane at 3 km/h or more; it fails after 25 s |
+| its `gate`                   | Every case has run and passed, and the ego's lateral offset from the route spreads by at most 0.3 m (standard deviation across the runs) |
+| `+planning_test=default`     | What a planner test runs on: mini-carla, the ego as a `carla_driver` with an in-process (`direct`) policy, no cameras, the `time_indexed` follower, and the route the planner is given (`driver.route_horizon_m: 70`) |
 
 The map is not shipped: the document names Town10HD_Opt by `map.source`
 (AutowareFoundation/carla-ue5-maps, pinned to a commit) and the run fetches it;
@@ -24,23 +27,11 @@ mini-carla fetches the town's OpenDRIVE from CARLA's content repository
 machine). Run it with `map=stop_sign_map`, the package's own group, or the
 framework's `map=town10hd_opt`, which names the same map.
 
-### The logical scenario
-
-[`logical_stop_sign_scenario/`](logical_stop_sign_scenario) is a second package, written in the same
-way: the stop sign as a *logical* scenario. Its document describes the road (a stop line no traffic
-light governs, then a junction) instead of naming lanelets, and states a `gate`.
-
-| Config                       | What |
-| ---------------------------- | ---- |
-| `scenario=logical_stop_sign` | Every route of the map that matches, from 15 m and 25 m before the line, at 0 and 15 km/h: 8 cases on Town10HD_Opt. A case passes once the ego has stood within 7.5 m before to 2.5 m past the end of the lane before the junction (its centre, so about 5 m before the line with its front bumper) and then gone on 10 m past it; it fails after 25 s |
-| its `gate`                   | Every case has run and passed, and the ego's lateral offset from the route spreads by at most 0.3 m (standard deviation across the runs) |
-| `+planning_test=default`     | A copy of the one above |
-
 Run all of it as a batch and judge the gate:
 
 ```bash
 <venv>/bin/python -m autoware_carla_scenario.examples.run --multirun \
-  'scenario=logical_stop_sig[n]' map=logical_stop_sign_map +planning_test=default \
+  'scenario=stop_sig[n]' map=stop_sign_map +planning_test=default \
   driver.policy=<module>:<factory> hydra.sweep.dir=<dir>
 <venv>/bin/scenario-gate <dir>
 ```
@@ -65,40 +56,28 @@ The red-light scenarios leave out lanelets 3619 and 3633 of Town10HD_Opt (the do
 `map.no_3d_model_lanelet_ids`): there the stop line is painted about 4 m past the end of the lane,
 inside the junction's lanelet, so an ego that stops at the end of the lane is not within 3 m of it.
 
-## Install
-
-```bash
-pipx install --python "$(command -v python3)" --system-site-packages 'autoware-carla-scenario[map]'
-pipx inject autoware-carla-scenario stop-sign-scenario
-```
-
 ## Run
+
+A package is a pip requirement: this repository at a commit, and the package's folder in it.
+With [colcon_minicarla_test](https://github.com/hakuturu583/colcon_minicarla_test), a test names
+the package (`SCENARIO_PACKAGE`) and the scenario in it (`SCENARIO`), and `GATE` runs every case and
+judges the gate:
 
 ```cmake
 add_planning_scenario_test(planning_scenario_stop_sign
   POLICY stop_line_pipeline:driver
   SCENARIO stop_sign
+  SCENARIO_PACKAGE
+    "stop-sign-scenario @ git+https://github.com/autowarefoundation/autoware_eval_scenarios@<commit>#subdirectory=stop_sign_scenario"
+  GATE
   MAP town10hd_opt
 )
 ```
 
-or the framework's runner directly, with any driver policy:
-
-```bash
-<venv>/bin/python -m autoware_carla_scenario.examples.run \
-  scenario=stop_sign map=stop_sign_map +planning_test=default \
-  driver.policy=<module>:<factory>
-```
-
-The sweep: add `--multirun`.
-
 ## Editing and upgrading
 
-Edit `document.yaml` (in the Scenario Editor or by hand) and re-export, or let
-`.github/workflows/upgrade-stop-sign-scenario.yml` open a pull request for each
+Edit a package's `document.yaml` (in the Scenario Editor or by hand) and re-export, or let its
+`.github/workflows/upgrade-<name>-scenario.yml` open a pull request for each
 new framework release; it replaces only the files the export generates. The
 hand-written files -- this note, `conf/planning_test/` and
 `tests/test_planning_test.py` in the package, and `.github/workflows/ci.yml` -- are kept.
-
-Each `logical_<name>_scenario/` is upgraded on its own, by its
-`.github/workflows/upgrade-logical-<name>-scenario.yml`.

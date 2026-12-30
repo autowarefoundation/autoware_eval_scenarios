@@ -1,11 +1,10 @@
 version: 1
 id: stop_sign
-title: Stop sign
-description: Stop at a stop line no traffic light governs, then go on. On Town10HD_Opt, short of the stop
-  sign's line at the end of lanelet 3095, straight across the junction (lanelet 5164) to lanelet 2924.
-  Passes once the ego has stopped with its front bumper within 5 m of the line for 0.3 s and then reached
-  3 km/h; fails on the timeout. The sweep runs it from a standstill and from 15 km/h, 15 m and 25 m short
-  of the line.
+title: Stop sign, on any road that has one
+description: Stop at a stop line no traffic light governs, then go on across the junction, from each of
+  the grid's distances and speeds, on every route of the map with such a line. A case passes once the
+  ego has stood for 0.3 s with its front bumper within 5 m of the line, and then gone on past it at 3
+  km/h or more. Passes when every case has run and passed.
 timeout_seconds: 25.0
 map:
   group: town10hd_opt
@@ -36,46 +35,70 @@ entities:
     mode: fixed
     constraints: []
     binding: null
-    lanelet_id: 3095
+    lanelet_id: 0
     s:
       mode: fixed
-      value: ${spawn_s}
+      value: 0.0
       binding: null
     t: 0.0
     heading: 0.0
     hidden: false
   driven_by: autoware
-  goal:
-    mode: fixed
-    constraints: []
-    binding: null
-    lanelet_id: 2924
-    s: 0.0
+  goal: null
 actions: []
 assertions:
   pass:
-  - id: p_bda6b63a
+  - id: stopped_then_went_on
     type: all
     params: {}
     children:
-    - id: p_a3ba1880
+    - id: stopped
       type: sticky
       params: {}
       children:
-      - id: p_17225d29
-        type: temporary_stop_at_stop_lines
+      - id: stood_at_the_line
+        type: persistent
         params:
-          entity: ego
-          from_lanelet: 3095
-          depth: 1
-          s_margin: 5.0
-          stop_duration: 0.3
-          speed_threshold: 0.1
-          reference_point: front_bumper
-        children: []
+          duration: 0.3
+        children:
+        - id: standing_at_the_line
+          type: all
+          params: {}
+          children:
+          - id: standing
+            type: speed
+            params:
+              entity: ego
+              rule: less_than_or_equal
+              value: 0.1
+            children: []
+            searches: {}
+          - id: near_the_line
+            type: route_progress
+            params:
+              value: -7.44
+              anchor: junction:0:stop
+            children: []
+            searches: {}
+          - id: not_past_the_line
+            type: route_progress
+            params:
+              value: 2.56
+              anchor: junction:0:stop
+              rule: less_than_or_equal
+            children: []
+            searches: {}
+          searches: {}
         searches: {}
       searches: {}
-    - id: p_85e06568
+    - id: went_on
+      type: route_progress
+      params:
+        value: 10.0
+        anchor: junction:0:entry
+      children: []
+      searches: {}
+    - id: moving
       type: speed
       params:
         entity: ego
@@ -85,12 +108,78 @@ assertions:
       searches: {}
     searches: {}
   fail:
-  - id: p_500e590e
+  - id: too_long
     type: timeout
     params:
       timeout_seconds: 25.0
     children: []
     searches: {}
+route:
+  segments:
+  - kind: lane
+    length:
+      min: ${approach_m}
+      max: ${approach_m}
+    lanes_left: {}
+    lanes_right: {}
+    lanes_kerb: {}
+    lanes_offside: {}
+    opposite_lane: any
+    shape: any
+    stop_line: 'yes'
+    traffic_light_stop_line: any
+    private: any
+    crosswalk: any
+  - kind: junction
+    turn: any
+    traffic_light: 'no'
+    traffic_light_arrow: any
+    crossing_from_left: any
+    crossing_from_right: any
+    crossing_from_opposite: any
+    approach_from_left: any
+    approach_from_right: any
+    approach_from_opposite: any
+    crossing_from_kerb: any
+    crossing_from_offside: any
+    approach_from_kerb: any
+    approach_from_offside: any
+    form: any
+    crosswalk_entry: any
+    crosswalk_exit: any
+    private: any
+    sight_left: {}
+    sight_right: {}
+    sight_opposite: {}
+    sight_kerb: {}
+    sight_offside: {}
+  - kind: lane
+    length:
+      min: 13.0
+      max: 13.0
+    lanes_left: {}
+    lanes_right: {}
+    lanes_kerb: {}
+    lanes_offside: {}
+    opposite_lane: any
+    shape: any
+    stop_line: any
+    traffic_light_stop_line: any
+    private: any
+    crosswalk: any
+  ego_spawn_s: 0.0
+  ego_goal: true
+  ego_goal_margin: 0.0
+  match_index: 0
+  max_matches: 64
+gate:
+  min_runs: 4
+  min_success_rate: 1.0
+  min_case_coverage: 1.0
+  coverage_items: []
+  max_lateral_spread_m: 0.3
+  consistency_stations: 20
+  consistency_min_runs: 2
 parameters:
 - name: initial_speed_kmh
   default: 0.0
@@ -98,12 +187,12 @@ parameters:
   description: The ego's speed at the spawn.
   min: 0.0
   max: null
-- name: spawn_s
-  default: 39.0
+- name: approach_m
+  default: 25.0
   unit: m
-  description: Where the ego starts along lanelet 3095 (54 m long; its stop line is at the end).
-  min: 0.0
-  max: 54.0
+  description: How far before the stop line the ego starts.
+  min: 10.0
+  max: null
 sweep:
   constraints:
     initial_speed_kmh:
@@ -111,11 +200,11 @@ sweep:
       values:
       - 0.0
       - 15.0
-    spawn_s:
+    approach_m:
     - type: values
       values:
-      - 29.0
-      - 39.0
+      - 15.0
+      - 25.0
 ui:
   actor_order: []
   nodes: {}

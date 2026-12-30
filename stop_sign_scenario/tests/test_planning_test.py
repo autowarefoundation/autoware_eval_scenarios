@@ -10,14 +10,14 @@ from pathlib import Path
 
 import pytest
 
-import logical_stop_sign_scenario
-from logical_stop_sign_scenario.scenario import load_document
+import stop_sign_scenario
+from stop_sign_scenario.scenario import load_document
 
 OVERLAY = Path("conf/planning_test/default.yaml")
 
 
 # The export's own map group, or the framework's.
-@pytest.mark.parametrize("map_group", ["logical_stop_sign_map", "town10hd_opt"])
+@pytest.mark.parametrize("map_group", ["stop_sign_map", "town10hd_opt"])
 def test_the_scenario_composes_with_the_planning_test(map_group: str) -> None:
     from autoware_carla_scenario.authoring.hydra_config import scenario_map_refusal
     from autoware_carla_scenario.examples.run import _compose_config
@@ -25,7 +25,7 @@ def test_the_scenario_composes_with_the_planning_test(map_group: str) -> None:
 
     load_scenario_plugins()
     cfg = _compose_config(
-        "logical_stop_sign", [f"map={map_group}", "+planning_test=default"]
+        "stop_sign", [f"map={map_group}", "+planning_test=default"]
     )
     assert cfg.map.name == "Town10HD_Opt"
     assert cfg.server.backend == "mini_carla"
@@ -44,5 +44,5 @@ def test_the_gate_wants_every_case_run_and_passed() -> None:
 
 
 def test_the_package_ships_no_map_files() -> None:
-    root = logical_stop_sign_scenario.PACKAGE_DIR
+    root = stop_sign_scenario.PACKAGE_DIR
     assert not list(root.rglob("*.osm")) and not list(root.rglob("*.xodr"))

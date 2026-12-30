@@ -16,16 +16,16 @@ Open a scenario in the [Scenario Editor](https://autowarefoundation.github.io/au
 | [Pedestrian stepping out from the kerb, on any road beside one](logical_pedestrian_dart_out_scenario/) | `logical_pedestrian_dart_out` | [Open in the editor](https://autowarefoundation.github.io/autoware_carla_scenario/editor/?package=https://github.com/autowarefoundation/autoware_eval_scenarios/tree/HEAD/logical_pedestrian_dart_out_scenario) |
 | [Driving up to a red light, at any junction that has one](logical_red_light_approach_scenario/) | `logical_red_light_approach` | [Open in the editor](https://autowarefoundation.github.io/autoware_carla_scenario/editor/?package=https://github.com/autowarefoundation/autoware_eval_scenarios/tree/HEAD/logical_red_light_approach_scenario) |
 | [Waiting at a red light, at any junction that has one](logical_red_light_start_scenario/) | `logical_red_light_start` | [Open in the editor](https://autowarefoundation.github.io/autoware_carla_scenario/editor/?package=https://github.com/autowarefoundation/autoware_eval_scenarios/tree/HEAD/logical_red_light_start_scenario) |
-| [Stop sign, on any road that has one](logical_stop_sign_scenario/) | `logical_stop_sign` | [Open in the editor](https://autowarefoundation.github.io/autoware_carla_scenario/editor/?package=https://github.com/autowarefoundation/autoware_eval_scenarios/tree/HEAD/logical_stop_sign_scenario) |
+| [Stop sign, on any road that has one](stop_sign_scenario/) | `stop_sign` | [Open in the editor](https://autowarefoundation.github.io/autoware_carla_scenario/editor/?package=https://github.com/autowarefoundation/autoware_eval_scenarios/tree/HEAD/stop_sign_scenario) |
 
 ## Run one
 
 From the scenario's folder, for example:
 
 ```bash
-cd logical_stop_sign_scenario
+cd stop_sign_scenario
 uv sync --locked
-uv run scenario --multirun 'scenario=logical_stop_sig[n]' map=logical_stop_sign_map
+uv run scenario --multirun 'scenario=stop_sig[n]' map=stop_sign_map
 ```
 
 That runs every case; the scenario's name is written as a pattern because only a

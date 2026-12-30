@@ -581,17 +581,6 @@ wheels = [
 ]
 
 [[package]]
-name = "logical-stop-sign-scenario"
-version = "0.1.0"
-source = { editable = "." }
-dependencies = [
-    { name = "autoware-carla-scenario" },
-]
-
-[package.metadata]
-requires-dist = [{ name = "autoware-carla-scenario", specifier = "==37.3.0" }]
-
-[[package]]
 name = "lxml"
 version = "6.2.1"
 source = { registry = "https://pypi.org/simple" }
@@ -1985,6 +1974,17 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/cd/32/a4f341611edc667dbbc0e6449fe662f88ce994a8707af7f1ad8220e22ca3/simple_lanelet2-1.5.0-cp39-abi3-pyemscripten_2026_0_wasm32.whl", hash = "sha256:ce40974d38e3b7a0db05c492673842135acbfcf390a489f18dc0909c505da4ae", size = 585823, upload-time = "2026-12-17T17:04:47.332Z" },
     { url = "https://files.pythonhosted.org/packages/20/da/bb20c3de3a22476eb644e41302141f13f5f17097bb8eb768167c4e276832/simple_lanelet2-1.5.0-cp39-abi3-win_amd64.whl", hash = "sha256:a3c444cb1feee33b591db4ffd80fb2689c4383eb70543a4b44404b81ea9b48c6", size = 1014773, upload-time = "2026-12-17T17:04:48.732Z" },
 ]
+
+[[package]]
+name = "stop-sign-scenario"
+version = "0.1.0"
+source = { editable = "." }
+dependencies = [
+    { name = "autoware-carla-scenario" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "autoware-carla-scenario", specifier = "==37.3.0" }]
 
 [[package]]
 name = "t4scene"

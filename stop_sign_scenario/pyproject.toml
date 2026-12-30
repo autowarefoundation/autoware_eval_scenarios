@@ -1,5 +1,5 @@
 [project]
-name = "logical-stop-sign-scenario"
+name = "stop-sign-scenario"
 version = "0.1.0"
 description = "Stop at a stop line no traffic light governs, then go on across the junction, from each of the grid's distances and speeds, on every route of the map with such a line. A case passes once the ego has stood for 0.3 s with its front bumper within 5 m of the line, and then gone on past it at 3 km/h or more. Passes when every case has run and passed."
 # Matches the framework's own requirement -- the interpreters its CI tests --
@@ -14,7 +14,7 @@ dependencies = [
 # Discovered by the framework CLI at start-up, which calls `register()` to add
 # this scenario and its conf/ directory.
 [project.entry-points."autoware_carla_scenario.scenarios"]
-logical_stop_sign_scenario = "logical_stop_sign_scenario:register"
+stop_sign_scenario = "stop_sign_scenario:register"
 
 [build-system]
 requires = ["uv_build>=0.14.0,<0.15.0"]
@@ -36,7 +36,7 @@ empty_parameter_set_mark = "fail_at_collect"
 # The document and the Hydra config sit inside the module rather than beside
 # it, so the backend ships them in the wheel along with the Python files. An
 # installed scenario that left them behind would have no scenario in it.
-module-name = ["logical_stop_sign_scenario"]
+module-name = ["stop_sign_scenario"]
 
 [tool.uv]
 # The uv that produced uv.lock. Resolving with a different uv can produce a

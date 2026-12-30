@@ -30,7 +30,7 @@ __all__ = ["build_scenario", "document_path", "load_document"]
 
 #: Points the package at a different document, for experiments that should not
 #: touch the checked-in one.
-DOCUMENT_PATH_ENV = "LOGICAL_STOP_SIGN_SCENARIO_DOCUMENT_PATH"
+DOCUMENT_PATH_ENV = "STOP_SIGN_SCENARIO_DOCUMENT_PATH"
 
 
 def document_path() -> Path:

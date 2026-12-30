@@ -11,17 +11,17 @@ from __future__ import annotations
 from autoware_carla_scenario.authoring.compiler import compile_document
 from autoware_carla_scenario.authoring.validator import validate_document
 
-import logical_stop_sign_scenario
-from logical_stop_sign_scenario.scenario import document_path, load_document
+import stop_sign_scenario
+from stop_sign_scenario.scenario import document_path, load_document
 
 
 def test_document_loads() -> None:
     """The document ships *inside* the package -- in the wheel -- and parses."""
     assert document_path().is_file()
     document = load_document()
-    assert document.id == "logical_stop_sign"
+    assert document.id == "stop_sign"
     assert document.entities, "the scenario has no entities"
-    assert document_path().is_relative_to(logical_stop_sign_scenario.PACKAGE_DIR)
+    assert document_path().is_relative_to(stop_sign_scenario.PACKAGE_DIR)
 
 
 def test_document_validates() -> None:
@@ -50,8 +50,8 @@ def test_package_registers_its_conf_dir() -> None:
         get_scenario_document,
     )
 
-    logical_stop_sign_scenario.register()
-    assert get_scenario_builder("logical_stop_sign") is not None
-    document = get_scenario_document("logical_stop_sign")
-    assert document is not None and document.id == "logical_stop_sign"
-    assert logical_stop_sign_scenario.CONF_DIR in get_conf_dirs()
+    stop_sign_scenario.register()
+    assert get_scenario_builder("stop_sign") is not None
+    document = get_scenario_document("stop_sign")
+    assert document is not None and document.id == "stop_sign"
+    assert stop_sign_scenario.CONF_DIR in get_conf_dirs()

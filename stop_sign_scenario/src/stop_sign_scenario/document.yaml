@@ -1,5 +1,5 @@
 version: 1
-id: logical_stop_sign
+id: stop_sign
 title: Stop sign, on any road that has one
 description: Stop at a stop line no traffic light governs, then go on across the junction, from each of
   the grid's distances and speeds, on every route of the map with such a line. A case passes once the

@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   test:
-    name: test (${{ matrix.python-version }}${{ matrix.package != '.' && format(', {0}', matrix.package) || '' }})
+    name: test (${{ matrix.python-version }}, ${{ matrix.package }})
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -18,7 +18,7 @@ jobs:
         # The floor and the ceiling of requires-python.
         python-version: ["3.10", "3.14"]
         package:
-          - "."
+          - stop_sign_scenario
           - logical_stop_sign_scenario
           - logical_cut_in_scenario
           - logical_lead_vehicle_scenario

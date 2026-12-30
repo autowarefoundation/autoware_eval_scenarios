@@ -19,11 +19,11 @@ jobs:
         python-version: ["3.10", "3.14"]
         package:
           - stop_sign_scenario
-          - logical_cut_in_scenario
-          - logical_lead_vehicle_scenario
-          - logical_pedestrian_dart_out_scenario
-          - logical_red_light_start_scenario
-          - logical_red_light_approach_scenario
+          - left_cut_in_scenario
+          - lead_vehicle_scenario
+          - pedestrian_step_out_scenario
+          - red_light_start_scenario
+          - red_light_approach_scenario
     defaults:
       run:
         working-directory: ${{ matrix.package }}

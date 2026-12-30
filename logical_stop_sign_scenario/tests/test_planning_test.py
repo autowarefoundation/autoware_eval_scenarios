@@ -43,13 +43,6 @@ def test_the_gate_wants_every_case_run_and_passed() -> None:
     assert document.gate.min_success_rate == 1.0
 
 
-def test_the_planning_test_is_the_one_of_the_stop_sign_scenario() -> None:
-    """Hydra reads one of the two where both packages are installed."""
-    other = Path(__file__).parents[2] / "stop_sign_scenario/src/stop_sign_scenario" / OVERLAY
-    own = logical_stop_sign_scenario.PACKAGE_DIR / OVERLAY
-    assert own.read_text(encoding="utf-8") == other.read_text(encoding="utf-8")
-
-
 def test_the_package_ships_no_map_files() -> None:
     root = logical_stop_sign_scenario.PACKAGE_DIR
     assert not list(root.rglob("*.osm")) and not list(root.rglob("*.xodr"))

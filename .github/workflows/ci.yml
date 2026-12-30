@@ -18,7 +18,6 @@ jobs:
         # The floor and the ceiling of requires-python.
         python-version: ["3.10", "3.14"]
         package:
-          - stop_sign_scenario
           - logical_stop_sign_scenario
           - logical_cut_in_scenario
           - logical_lead_vehicle_scenario

@@ -91,6 +91,8 @@ sweep:
     ego_goal_margin: 0.0
     match_index: 0
     max_matches: 64
+    anchors:
+    - junction:0:stop
   exclude:
     ego.spawn_lanelet_id: ${map.no_3d_model_lanelet_ids}
     ego.goal_lanelet_id: ${map.no_3d_model_lanelet_ids}

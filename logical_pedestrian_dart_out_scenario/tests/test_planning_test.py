@@ -45,9 +45,10 @@ def test_the_gate_wants_every_case_run_and_passed() -> None:
     assert document.gate.min_success_rate == 1.0
 
 
-def test_the_planning_test_is_the_one_of_the_stop_sign_scenario() -> None:
+def test_the_planning_test_is_the_one_of_the_logical_stop_sign_scenario() -> None:
     """Hydra reads one of the two where both packages are installed."""
-    other = Path(__file__).parents[2] / "stop_sign_scenario/src/stop_sign_scenario" / OVERLAY
+    package = "logical_stop_sign_scenario/src/logical_stop_sign_scenario"
+    other = Path(__file__).parents[2] / package / OVERLAY
     own = logical_pedestrian_dart_out_scenario.PACKAGE_DIR / OVERLAY
     assert own.read_text(encoding="utf-8") == other.read_text(encoding="utf-8")
 

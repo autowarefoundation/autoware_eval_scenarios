@@ -2,8 +2,9 @@ version: 1
 id: logical_stop_sign
 title: Stop sign, on any road that has one
 description: Stop at a stop line no traffic light governs, then go on across the junction, from each of
-  the grid's distances and speeds, on every route of the map with such a line. Passes when every case
-  has run and passed.
+  the grid's distances and speeds, on every route of the map with such a line. A case passes once the
+  ego has stood for 0.3 s with its front bumper within 5 m of the line, and then gone on past it at 3
+  km/h or more. Passes when every case has run and passed.
 timeout_seconds: 25.0
 map:
   group: town10hd_opt
@@ -55,32 +56,38 @@ assertions:
       type: sticky
       params: {}
       children:
-      - id: standing_at_the_line
-        type: all
-        params: {}
+      - id: stood_at_the_line
+        type: persistent
+        params:
+          duration: 0.3
         children:
-        - id: standing
-          type: speed
-          params:
-            entity: ego
-            rule: less_than_or_equal
-            value: 0.1
-          children: []
-          searches: {}
-        - id: not_too_early
-          type: route_progress
-          params:
-            value: -7.5
-            anchor: junction:0:entry
-          children: []
-          searches: {}
-        - id: not_past_it
-          type: route_progress
-          params:
-            value: 2.5
-            anchor: junction:0:entry
-            rule: less_than_or_equal
-          children: []
+        - id: standing_at_the_line
+          type: all
+          params: {}
+          children:
+          - id: standing
+            type: speed
+            params:
+              entity: ego
+              rule: less_than_or_equal
+              value: 0.1
+            children: []
+            searches: {}
+          - id: near_the_line
+            type: route_progress
+            params:
+              value: -7.44
+              anchor: junction:0:stop
+            children: []
+            searches: {}
+          - id: not_past_the_line
+            type: route_progress
+            params:
+              value: 2.56
+              anchor: junction:0:stop
+              rule: less_than_or_equal
+            children: []
+            searches: {}
           searches: {}
         searches: {}
       searches: {}
@@ -89,6 +96,14 @@ assertions:
       params:
         value: 10.0
         anchor: junction:0:entry
+      children: []
+      searches: {}
+    - id: moving
+      type: speed
+      params:
+        entity: ego
+        rule: greater_than_or_equal
+        value: 0.8333333333
       children: []
       searches: {}
     searches: {}

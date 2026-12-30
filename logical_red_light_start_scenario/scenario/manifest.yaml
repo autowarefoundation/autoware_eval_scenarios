@@ -20,14 +20,14 @@ wheelhouse:
   - '3.14'
 autoware_carla_scenario:
   source: version
-  version: 37.0.20
+  version: 37.3.0
 dependencies:
   autoware-carla-scenario:
     source: version
-    version: 37.0.20
+    version: 37.3.0
 generated_by:
-  editor_version: 37.0.20
-  generated_at: '2026-12-29T10:02:09+00:00'
+  editor_version: 37.3.0
+  generated_at: '2026-12-29T20:06:12+00:00'
 files:
   document: src/logical_red_light_start_scenario/document.yaml
   hydra_config: src/logical_red_light_start_scenario/conf/scenario/logical_red_light_start.yaml
@@ -50,4 +50,5 @@ generated:
 - tests/test_package.py
 - uv.lock
 upgrade_workflow: false
+repository: https://github.com/autowarefoundation/autoware_eval_scenarios/tree/HEAD/logical_red_light_start_scenario
 notes: []

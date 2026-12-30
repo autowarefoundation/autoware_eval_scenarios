@@ -21,6 +21,14 @@ entities:
   title: Ego
   vehicle_type: vehicle.lincoln.mkz
   size: null
+  specified_vehicle:
+    category: passenger_car
+    length_m: 4.892
+    width_m: 1.836
+    height_m: 1.524
+    wheelbase_m: 2.867
+    wheel_tread_m: 1.592
+    minimum_turning_radius_m: 3.406
   initial_speed_kmh: ${ego_speed_kmh}
   spawn:
     mode: fixed
@@ -198,6 +206,18 @@ parameters:
   description: How far the ego drives before the pedestrian sets off.
   min: 0.0
   max: null
+- name: pedestrian_lateral_speed_max_mps
+  default: 2.0
+  unit: m/s
+  description: The fastest a pedestrian moves sideways. An assumption, not a published value.
+  min: 0.0
+  max: 2.0
+- name: pedestrian_decel_max_mps2
+  default: 9.81
+  unit: m/s^2
+  description: The hardest a pedestrian brakes. An assumption, not a published value.
+  min: 0.0
+  max: 9.81
 ui:
   actor_order: []
   nodes: {}

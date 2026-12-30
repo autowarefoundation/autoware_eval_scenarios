@@ -21,6 +21,14 @@ entities:
   title: Ego
   vehicle_type: vehicle.lincoln.mkz
   size: null
+  specified_vehicle:
+    category: passenger_car
+    length_m: 4.892
+    width_m: 1.836
+    height_m: 1.524
+    wheelbase_m: 2.867
+    wheel_tread_m: 1.592
+    minimum_turning_radius_m: 3.406
   initial_speed_kmh: ${ego_speed_kmh}
   spawn:
     mode: fixed
@@ -280,6 +288,24 @@ parameters:
   description: From the centre of the ego's lane to that of the lane on its left, where the vehicle starts.
   min: 2.5
   max: null
+- name: vehicle_lateral_speed_max_mps
+  default: 1.8
+  unit: m/s
+  description: The fastest another vehicle moves sideways (JAMA Ver 4.0, 6.3)
+  min: 0.0
+  max: 1.8
+- name: vehicle_lateral_accel_max_mps2
+  default: 1.6
+  unit: m/s^2
+  description: The hardest another vehicle accelerates sideways (highD)
+  min: 0.0
+  max: 1.6
+- name: vehicle_decel_max_mps2
+  default: 9.81
+  unit: m/s^2
+  description: The hardest another vehicle brakes (JAMA Ver 4.0, Annex G)
+  min: 0.0
+  max: 9.81
 ui:
   actor_order: []
   nodes: {}

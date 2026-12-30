@@ -23,6 +23,14 @@ entities:
   title: Ego
   vehicle_type: vehicle.lincoln.mkz
   size: null
+  specified_vehicle:
+    category: passenger_car
+    length_m: 4.892
+    width_m: 1.836
+    height_m: 1.524
+    wheelbase_m: 2.867
+    wheel_tread_m: 1.592
+    minimum_turning_radius_m: 3.406
   initial_speed_kmh: ${initial_speed_kmh}
   spawn:
     mode: fixed

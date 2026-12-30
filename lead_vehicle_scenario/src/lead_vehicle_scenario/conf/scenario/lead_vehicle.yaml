@@ -66,3 +66,10 @@ sweep:
     ego.spawn_lanelet_id: ${map.no_3d_model_lanelet_ids}
     ego.goal_lanelet_id: ${map.no_3d_model_lanelet_ids}
     scenario.route.lanelet_ids: ${map.no_3d_model_lanelet_ids}
+  defaults:
+    scenario.params.ego_speed_kmh: 40.0
+    scenario.params.npc_speed_kmh: 20.0
+    scenario.params.ttc_at_start_s: 6.0
+    scenario.params.vehicle_lateral_speed_max_mps: 1.8
+    scenario.params.vehicle_lateral_accel_max_mps2: 1.6
+    scenario.params.vehicle_decel_max_mps2: 9.81

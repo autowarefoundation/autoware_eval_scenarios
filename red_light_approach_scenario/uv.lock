@@ -121,7 +121,7 @@ wheels = [
 
 [[package]]
 name = "autoware-carla-scenario"
-version = "37.3.0"
+version = "37.3.11"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "carla-driver-interface" },
@@ -160,9 +160,9 @@ dependencies = [
     { name = "typesafe-carla", marker = "(platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'" },
     { name = "z3-solver" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/a4/ea/90a28a13dbdfed86c6671a315907c28d8e183320f43de3f58c55b09d55ba/autoware_carla_scenario-37.3.0.tar.gz", hash = "sha256:fc23bce7799b6c8cb5aa0a8d5d5e2e064596846f073aacd8d8f9926fcde6ff9d", size = 3080074, upload-time = "2026-12-29T19:49:01.812Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/3a/b4/eded5490df1d1723f95a67474c5228176c5222b0a4c7394610de946ec95d/autoware_carla_scenario-37.3.11.tar.gz", hash = "sha256:81e9be924777f4ee49fe68bc4f4102a89a17decbfa8cb51b3da8889ea281495e", size = 3085315, upload-time = "2026-12-30T09:27:02.723Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/08/0a/1a55b561f3d4558aea402bc6fc1ab8891633e455aa8069b27a4a05e25a10/autoware_carla_scenario-37.3.0-py3-none-any.whl", hash = "sha256:0d029f995d98d1226ed4c57d7c159e7dcabddd28b985de9da100ce61dd436a20", size = 3463806, upload-time = "2026-12-29T19:48:58.329Z" },
+    { url = "https://files.pythonhosted.org/packages/0f/96/7e0f03f0089e38b5cbda3abc7fc1bc4c73dacd8dc19a9e90cdb125360e10/autoware_carla_scenario-37.3.11-py3-none-any.whl", hash = "sha256:3e7a3553bddf4f8f3c3e32d576d081bbb066e300034e9a2e20ed79855d1372df", size = 3469075, upload-time = "2026-12-30T09:26:59.762Z" },
 ]
 
 [[package]]
@@ -579,17 +579,6 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/94/91/66bdc3f965e56259f3ac9989fbd091acf4c484405c7e6b7b86c593da6969/librt-0.17.0-cp314-cp314t-win_amd64.whl", hash = "sha256:fc93f5a5ce10be674b0707dec0e33fc5f0beb14a5077d103179f3518fcb48a9a", size = 140565, upload-time = "2026-11-19T14:10:07.046Z" },
     { url = "https://files.pythonhosted.org/packages/e2/e8/636b6d6890d76daa97966fb7788e13af9692ec35c4f2ddc1791e66cfd63e/librt-0.17.0-cp314-cp314t-win_arm64.whl", hash = "sha256:d7d471616391c6c857bbddc7101fe3ee5ae361c37b3f29f33b5bf3bcc6331389", size = 128670, upload-time = "2026-11-19T14:10:08.203Z" },
 ]
-
-[[package]]
-name = "red-light-approach-scenario"
-version = "0.1.0"
-source = { editable = "." }
-dependencies = [
-    { name = "autoware-carla-scenario" },
-]
-
-[package.metadata]
-requires-dist = [{ name = "autoware-carla-scenario", specifier = "==37.3.0" }]
 
 [[package]]
 name = "lxml"
@@ -1610,6 +1599,17 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/84/db/1e6befa40c59988d6056e957f300dd5b19574594e349c6ca28c96a83cc06/pyyaml-6.0.5-cp314-cp314t-win_amd64.whl", hash = "sha256:bcc5c900edf28be86ef0062dd9f5e84502f2de0172d61cf8f8465cb1b4bad4be", size = 164625, upload-time = "2026-12-15T00:32:18.568Z" },
     { url = "https://files.pythonhosted.org/packages/ae/39/c90f54e504a4bcb627515b9f0b4f94b1702b60173674e69d301e7454fec8/pyyaml-6.0.5-cp314-cp314t-win_arm64.whl", hash = "sha256:6852f7dbe5c9f189e3674bbe939bc78bc0f83b0f5eb7db69ff36f0133ea2b822", size = 157943, upload-time = "2026-12-15T00:32:19.519Z" },
 ]
+
+[[package]]
+name = "red-light-approach-scenario"
+version = "0.1.0"
+source = { editable = "." }
+dependencies = [
+    { name = "autoware-carla-scenario" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "autoware-carla-scenario", specifier = "==37.3.11" }]
 
 [[package]]
 name = "requests"
